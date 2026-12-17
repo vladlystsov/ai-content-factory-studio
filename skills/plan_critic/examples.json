@@ -1,0 +1,20 @@
+[
+  {
+    "input": {
+      "platform": "reels",
+      "category": "beats",
+      "plan": {
+        "video_hook": "Город спит, а мы не спим",
+        "post_caption": "Ночной припев, который хочется поставить на репит. А ты бы поехал?\n\n#nightdrive #trap #newmusic #reels #промо",
+        "filming_idea": "Снять проезд по ночному городу из окна машины одним кадром 8 секунд.",
+        "promo_strategy": ["шаг 1", "шаг 2", "шаг 3"]
+      }
+    },
+    "output": {
+      "verdict": "pass",
+      "score": 0.88,
+      "issues": [],
+      "rewrite_hint": ""
+    }
+  }
+]

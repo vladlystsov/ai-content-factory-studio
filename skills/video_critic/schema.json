@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VideoCriticOutput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "score", "text_readable", "hook_visible", "safe_zone_ok", "subject_visible", "issues"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["pass", "warn", "fail"] },
+    "score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "text_readable": { "type": "boolean" },
+    "hook_visible": { "type": "boolean" },
+    "safe_zone_ok": { "type": "boolean" },
+    "subject_visible": { "type": "boolean" },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "message"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["warn", "block"] },
+          "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    }
+  }
+}

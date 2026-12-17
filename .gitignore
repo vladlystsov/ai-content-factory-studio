@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.github_token
+.github_token.txt
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node
+node_modules/
+web/dist/
+web/.vite/
+
+# Local workspace / caches
+workspace/
+cache/
+*.sqlite3
+*.db
+qa_report.json
+
+# Legacy test outputs / local user media
+_real_test/
+_real_test_lyrics/
+/*.mp3
+/*.wav
+/*.flac
+/*.m4a
+/*.txt
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store

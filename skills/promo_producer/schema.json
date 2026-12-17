@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PromoProducerOutput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["video_hook", "post_caption", "filming_idea", "promo_strategy"],
+  "properties": {
+    "video_hook": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "post_caption": { "type": "string", "minLength": 20, "maxLength": 1200 },
+    "filming_idea": { "type": "string", "minLength": 10, "maxLength": 400 },
+    "promo_strategy": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 5, "maxLength": 200 },
+      "minItems": 3,
+      "maxItems": 3
+    }
+  }
+}

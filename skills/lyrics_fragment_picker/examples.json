@@ -1,0 +1,18 @@
+[
+  {
+    "input": {
+      "fragment": { "start": 62.0, "end": 80.0 },
+      "transcript_fragment": "город спит а мы не спим этот бит нас держит вместе",
+      "candidate_lines": [
+        { "index": 0, "text": "город спит, а мы не спим", "approx_start": 62.5, "approx_end": 64.1 },
+        { "index": 1, "text": "этот бит нас держит вместе", "approx_start": 64.2, "approx_end": 66.0 },
+        { "index": 2, "text": "утро нас разбудит позже", "approx_start": 80.4, "approx_end": 82.0 }
+      ]
+    },
+    "output": {
+      "selected_indices": [0, 1],
+      "confidence": 0.9,
+      "reason": "Строки 0 и 1 пересекаются с окном фрагмента и совпадают с транскриптом; строка 2 начинается после конца фрагмента."
+    }
+  }
+]

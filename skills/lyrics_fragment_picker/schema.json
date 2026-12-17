@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LyricsFragmentPickerOutput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["selected_indices", "confidence", "reason"],
+  "properties": {
+    "selected_indices": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1 },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 400 }
+  }
+}

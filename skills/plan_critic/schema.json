@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PlanCriticOutput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "score", "issues", "rewrite_hint"],
+  "properties": {
+    "verdict": { "type": "string", "enum": ["pass", "fail"] },
+    "score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "severity", "message"],
+        "properties": {
+          "field": { "type": "string", "minLength": 1 },
+          "severity": { "type": "string", "enum": ["block", "warn"] },
+          "message": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    },
+    "rewrite_hint": { "type": "string", "maxLength": 500 }
+  }
+}

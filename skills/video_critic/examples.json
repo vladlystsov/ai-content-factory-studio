@@ -1,0 +1,18 @@
+[
+  {
+    "input": {
+      "expected_hook": "Город спит, а мы не спим",
+      "qa_metrics": { "sync.max_error_ms": 33, "subs.reading_speed": 13.1 },
+      "frames": ["0.0s", "3.0s", "6.0s", "9.0s", "12.0s", "15.0s", "17.5s"]
+    },
+    "output": {
+      "verdict": "pass",
+      "score": 0.9,
+      "text_readable": true,
+      "hook_visible": true,
+      "safe_zone_ok": true,
+      "subject_visible": true,
+      "issues": []
+    }
+  }
+]

@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "project_id": "fixture-project",
+  "name": "Fixture: Click Track Promo",
+  "slug": "fixture-click-track-promo",
+  "revision": 1,
+  "device_id": "fixture-generator",
+  "updated_at": "2026-12-17T00:00:00Z",
+  "status": "draft",
+  "settings": {
+    "fps": 30,
+    "resolution": [
+      1080,
+      1920
+    ],
+    "default_style_id": "hook-dark-01"
+  },
+  "track": {
+    "asset_id": "a1",
+    "title": "Click Track",
+    "artist": "ACF Studio",
+    "category": "beats",
+    "bpm": 120.0,
+    "key": "A minor",
+    "genre": "electronic",
+    "mood": "neutral",
+    "language": "ru",
+    "duration_sec": 12.0
+  },
+  "assets": [
+    {
+      "id": "a1",
+      "kind": "audio",
+      "role": "source",
+      "path": "audio/clicks.wav",
+      "sha256": "69a073dfd6f21d7907455610d6cc2bc079187fc5dcfde81890445d5f4ea67176",
+      "size_bytes": 1058444,
+      "mime": "audio/wav",
+      "drive_file_id": null,
+      "duration_sec": 12.0,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "status": "ready",
+      "meta": {}
+    },
+    {
+      "id": "v1",
+      "kind": "video",
+      "role": "pool",
+      "path": "video_pool/clip_01.mp4",
+      "sha256": "c885ffde6d056e635ba97d8f4b63a18f9665375a9ec4c2bc573622e81d69429a",
+      "size_bytes": 6392,
+      "mime": "video/mp4",
+      "drive_file_id": null,
+      "duration_sec": 4.0,
+      "width": 540,
+      "height": 960,
+      "fps": 30.0,
+      "status": "ready",
+      "meta": {}
+    },
+    {
+      "id": "v2",
+      "kind": "video",
+      "role": "pool",
+      "path": "video_pool/clip_02.mp4",
+      "sha256": "26668a3bcdb7f80d7d4982aee2ec6b702d38ae091e9cc5d1f3d5c75a42ee7a9e",
+      "size_bytes": 6392,
+      "mime": "video/mp4",
+      "drive_file_id": null,
+      "duration_sec": 4.0,
+      "width": 540,
+      "height": 960,
+      "fps": 30.0,
+      "status": "ready",
+      "meta": {}
+    },
+    {
+      "id": "v3",
+      "kind": "video",
+      "role": "pool",
+      "path": "video_pool/clip_03.mp4",
+      "sha256": "5113fa68dc816d7445926fd35544fecb98861536c6079e942e2cd290e35f8685",
+      "size_bytes": 6393,
+      "mime": "video/mp4",
+      "drive_file_id": null,
+      "duration_sec": 4.0,
+      "width": 540,
+      "height": 960,
+      "fps": 30.0,
+      "status": "ready",
+      "meta": {}
+    }
+  ],
+  "lyrics": {
+    "document_id": "l1",
+    "path": "lyrics/lyrics.json",
+    "lrc_path": "tests/fixtures/sample.lrc",
+    "version": 1
+  },
+  "edl": null,
+  "renders": []
+}

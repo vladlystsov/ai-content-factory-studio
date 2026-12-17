@@ -1,0 +1,21 @@
+[
+  {
+    "input": {
+      "track": { "title": "Night Drive", "artist": "Demo", "genre": "trap", "mood": "dark", "bpm": 140 },
+      "fragment": { "start": 62.0, "end": 80.0, "section": "chorus", "energy": 0.86 },
+      "lyrics_fragment": [
+        { "start_ms": 62500, "end_ms": 64100, "text": "город спит, а мы не спим" },
+        { "start_ms": 64200, "end_ms": 66000, "text": "этот бит нас держит вместе" }
+      ]
+    },
+    "output": {
+      "section": "chorus",
+      "mood": "night-time drive, confident",
+      "mood_tags": ["dark", "energetic", "nocturnal"],
+      "energy": 0.86,
+      "hook_line": "город спит, а мы не спим",
+      "why": "Хук короткий и контрастный, а плотная энергия припева усиливает ощущение ночного движения.",
+      "confidence": 0.82
+    }
+  }
+]
