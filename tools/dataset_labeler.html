@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ACF Dataset Labeler</title>
+  <link rel="stylesheet" href="dataset_labeler.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">AC</div>
+      <div>
+        <div class="brand-title">Dataset Labeler</div>
+        <div class="brand-sub">E2 · E1 · future datasets</div>
+      </div>
+    </div>
+    <div class="top-status">
+      <span class="pill" id="browser-status">Проверка браузера…</span>
+      <span class="pill" id="dir-status">Папка не выбрана</span>
+      <span class="pill" id="existing-count">0 треков</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <form id="track-form" class="form-column" autocomplete="off">
+      <section class="card">
+        <div class="card-head">
+          <span class="step">1</span>
+          <div>
+            <h2>Аудиофайл</h2>
+            <p>Обязательный шаг. Файл копируется в <code>audio/</code> датасета.</p>
+          </div>
+          <span class="tag tag-required">обязательно</span>
+        </div>
+
+        <div id="drop-zone" class="drop-zone">
+          <input id="audio-input" type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.aac,.ogg,.opus" hidden>
+          <button id="pick-audio" class="btn btn-primary" type="button">Выбрать аудио</button>
+          <p>или перетащите файл сюда</p>
+          <div class="muted" id="file-info">Файл не выбран</div>
+        </div>
+
+        <audio id="audio-preview" class="audio-preview" controls preload="metadata" hidden></audio>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>ID трека</span>
+            <input id="track-id" placeholder="t-1a2b3c4d">
+            <small>Латиница, цифры, <code>-</code>, <code>_</code>, <code>.</code>. Если пусто — сгенерируется из SHA-256.</small>
+          </label>
+          <label class="field">
+            <span>Название</span>
+            <input id="track-title" placeholder="Название трека">
+          </label>
+          <label class="field">
+            <span>Исполнитель</span>
+            <input id="track-artist" placeholder="Artist">
+          </label>
+          <label class="field">
+            <span>SHA-256</span>
+            <input id="audio-hash" readonly placeholder="—">
+            <small>Используется для поиска дублей в датасете.</small>
+          </label>
+        </div>
+
+        <div class="grid-4">
+          <label class="field">
+            <span>Длительность, сек</span>
+            <input id="audio-duration" type="number" min="0" step="0.001" placeholder="—">
+          </label>
+          <label class="field">
+            <span>Sample rate, Гц</span>
+            <input id="audio-sample-rate" type="number" min="0" step="1" placeholder="—">
+          </label>
+          <label class="field">
+            <span>Каналы</span>
+            <input id="audio-channels" type="number" min="0" step="1" placeholder="—">
+          </label>
+          <div class="field">
+            <span>&nbsp;</span>
+            <button id="detect-audio" class="btn btn-ghost" type="button">Определить из аудио</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="step">2</span>
+          <div>
+            <h2>E2: жанр и настроение</h2>
+            <p>Для E2-манифеста нужны жанр и основное настроение. Остальное можно пропустить.</p>
+          </div>
+          <span class="tag tag-optional">можно пропустить</span>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Жанр</span>
+            <select id="genre-select"></select>
+            <input id="genre-custom" class="custom-input" placeholder="свой жанр" hidden>
+          </label>
+          <label class="field">
+            <span>Основное настроение</span>
+            <select id="mood-primary"></select>
+            <small>Именно оно попадёт в <code>mood</code> манифеста.</small>
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Теги настроения <em>желательно 2–4</em></span>
+          <div id="mood-chips" class="chips"></div>
+        </div>
+        <div class="inline">
+          <input id="mood-custom" placeholder="свой тег, например dreamy">
+          <button id="mood-add" class="btn btn-ghost" type="button">Добавить тег</button>
+          <button id="mood-clear" class="btn btn-ghost" type="button">Очистить</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="step">3</span>
+          <div>
+            <h2>Дополнительная разметка</h2>
+            <p>Поля для будущих датасетов и отчётов. Все необязательные.</p>
+          </div>
+          <span class="tag tag-optional">необязательно</span>
+        </div>
+
+        <div class="grid-3">
+          <label class="field">
+            <span>Категория</span>
+            <select id="category-select"></select>
+          </label>
+          <label class="field">
+            <span>Язык вокала</span>
+            <select id="language-select"></select>
+          </label>
+          <label class="field">
+            <span>Вокал</span>
+            <select id="vocal-select"></select>
+          </label>
+          <label class="field">
+            <span>BPM</span>
+            <input id="bpm" type="number" min="0" step="0.01" placeholder="—">
+          </label>
+          <label class="field">
+            <span>Тональность: нота</span>
+            <select id="key-note"></select>
+          </label>
+          <label class="field">
+            <span>Тональность: лад</span>
+            <select id="key-mode"></select>
+          </label>
+          <label class="field">
+            <span>Энергия (1–5)</span>
+            <input id="energy" type="number" min="1" max="5" step="1" placeholder="—">
+          </label>
+          <label class="field">
+            <span>Valence (1–5)</span>
+            <input id="valence" type="number" min="1" max="5" step="1" placeholder="—">
+          </label>
+          <label class="field">
+            <span>Split для ML</span>
+            <select id="split-select"></select>
+          </label>
+          <label class="field">
+            <span>Источник</span>
+            <input id="source" placeholder="user / purchased / released">
+          </label>
+          <label class="field">
+            <span>Лицензия</span>
+            <input id="license" placeholder="own / CC-BY / ...">
+          </label>
+          <label class="field">
+            <span>Кто разметил</span>
+            <input id="labelers" placeholder="имя 1, имя 2">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Заметки по треку</span>
+          <textarea id="notes" rows="3" placeholder="спорные случаи, комментарии, ссылки…"></textarea>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="step">4</span>
+          <div>
+            <h2>LRC и текст <span class="muted">(E1 / M3)</span></h2>
+            <p>Для E2 не нужно. Пригодится для E1 alignment и будущего LRC Studio.</p>
+          </div>
+          <span class="tag tag-optional">необязательно</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <span>LRC (ground truth)</span>
+            <div class="inline">
+              <input id="lrc-file" type="file" accept=".lrc,.txt">
+            </div>
+            <textarea id="lrc-text" rows="7" placeholder="[00:12.34] Первая строка&#10;[00:16.78] Вторая строка"></textarea>
+            <small id="lrc-info">LRC не загружен</small>
+          </div>
+          <div class="field">
+            <span>Текст без таймкодов</span>
+            <div class="inline">
+              <input id="text-file" type="file" accept=".txt,.srt">
+            </div>
+            <textarea id="lyrics-text" rows="7" placeholder="Текст песни без таймкодов…"></textarea>
+            <small id="text-info">Текст не загружен</small>
+          </div>
+        </div>
+
+        <div class="inline wrap">
+          <label class="check">
+            <input id="lrc-verified" type="checkbox">
+            LRC проверен вручную (ground truth)
+          </label>
+          <label class="field field-inline">
+            <span>Точность, мс</span>
+            <input id="lrc-accuracy" type="number" min="0" step="1" value="10">
+          </label>
+        </div>
+      </section>
+    </form>
+
+    <aside class="side-column">
+      <section class="card save-card">
+        <div class="card-head">
+          <span class="step">5</span>
+          <div>
+            <h2>Сохранение</h2>
+            <p>Выберите папку датасета один раз за сессию.</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Название датасета</span>
+          <input id="dataset-name" value="e2-internal">
+        </label>
+        <label class="field">
+          <span>Описание</span>
+          <textarea id="dataset-description" rows="2" placeholder="например, internal-e2-v1"></textarea>
+        </label>
+
+        <div class="inline wrap">
+          <button id="choose-dir" class="btn btn-primary" type="button">Выбрать папку датасета</button>
+          <button id="reset-dataset" class="btn btn-danger-ghost" type="button" hidden>Создать новый dataset.json</button>
+        </div>
+
+        <div id="save-note" class="hint"></div>
+        <div class="status-row">
+          <span id="e2-status" class="status">E2: —</span>
+          <span id="e1-status" class="status">E1: —</span>
+        </div>
+
+        <button id="save-btn" class="btn btn-primary btn-block" type="button" disabled>Сохранить трек</button>
+        <button id="new-track" class="btn btn-ghost btn-block" type="button">Новый трек</button>
+
+        <div class="inline wrap">
+          <button id="download-json" class="btn btn-ghost" type="button">Скачать JSON трека</button>
+          <button id="download-dataset" class="btn btn-ghost" type="button">Скачать dataset.json</button>
+          <button id="download-e2" class="btn btn-ghost" type="button">Скачать dataset.e2.json</button>
+        </div>
+
+        <div id="save-log" class="log" aria-live="polite"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Уже в датасете</h2>
+          <span id="existing-count-2" class="tag tag-muted">0</span>
+        </div>
+        <div id="existing-list" class="existing-list">
+          <div class="muted">Папка не выбрана.</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Предпросмотр JSON</h2>
+          <span class="tag tag-muted">track.json</span>
+        </div>
+        <pre id="preview-json" class="preview">{}</pre>
+      </section>
+
+      <section class="card help">
+        <h2>Как это работает</h2>
+        <ol>
+          <li>Выберите аудиофайл — инструмент посчитает SHA-256 и длительность.</li>
+          <li>Заполните только то, что уже готово. Любой шаг можно пропустить: трек сохранится как <code>draft</code>.</li>
+          <li>Выберите папку датасета. Инструмент создаст <code>audio/</code>, <code>tracks/</code>, <code>lyrics/</code>, <code>dataset.json</code> и <code>dataset.e2.json</code>.</li>
+          <li>В <code>dataset.e2.json</code> попадают только треки с жанром и основным настроением. Именно его передавайте в <code>scripts/evaluate_genre_mood.py</code>.</li>
+          <li>LRC и текст не обязательны для E2; они сохраняются для E1/M3, если уже есть.</li>
+        </ol>
+        <p class="muted">
+          Браузер не даёт писать в произвольную папку без вашего выбора — это нормальное ограничение
+          File System Access API. Используйте Edge/Chrome. Если папка недоступна, скачайте JSON
+          кнопкой выше и положите аудио в <code>audio/</code> вручную.
+        </p>
+      </section>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="dataset_labeler.js" defer></script>
+  <script src="dataset_labeler_save.js" defer></script>
+</body>
+</html>
