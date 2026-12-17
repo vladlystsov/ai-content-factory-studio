@@ -239,9 +239,10 @@ class ClapClassifier:
             return self._inner
         try:
             import laion_clap  # type: ignore[import-not-found]
+            import numpy as np  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - depends on optional packages
             raise ClassifierUnavailable(
-                "CLAP не установлен (опциональные зависимости: laion-clap, torch)"
+                "CLAP не установлен (опциональные зависимости: laion-clap, torch, torchvision)"
             ) from exc
         try:  # pragma: no cover - requires model weights
             model = laion_clap.CLAP_Module(enable_fusion=False)
@@ -250,12 +251,14 @@ class ClapClassifier:
             raise ClassifierUnavailable(f"Не удалось загрузить веса CLAP: {exc}") from exc
 
         def embed_audio(path: str) -> list[float]:  # pragma: no cover
+            # laion-clap crops long audio to a random 10s window with numpy's global RNG.
+            # Seed it so repeated E2 runs and repeated analysis of the same file are reproducible.
+            np.random.seed(0)
             embeddings: Any = model.get_audio_embedding_from_filelist(x=[path], use_tensor=False)
             return [float(v) for v in embeddings[0]]
 
         def embed_text(text: str) -> list[float]:  # pragma: no cover
-            tokens = laion_clap.tokenize([text])
-            embeddings: Any = model.get_text_embedding(tokens, use_tensor=False)
+            embeddings: Any = model.get_text_embedding([text], use_tensor=False)
             return [float(v) for v in embeddings[0]]
 
         self._inner = ZeroShotClassifier(

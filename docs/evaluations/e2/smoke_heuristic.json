@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-17T21:27:09Z",
+  "dataset": {
+    "name": "e2-internal-e2",
+    "description": "E2 subset of e2-internal: only tracks with genre and primary mood.",
+    "tracks_total": 63,
+    "tracks_evaluated": 2
+  },
+  "classifier": {
+    "requested": "heuristic",
+    "genre_model": "heuristic-v1",
+    "mood_model": "heuristic-v1"
+  },
+  "metrics": {
+    "genre": {
+      "count": 2,
+      "top1_accuracy": 0.0,
+      "top3_accuracy": 0.5,
+      "macro_f1": 0.0,
+      "macro_precision": 0.0,
+      "macro_recall": 0.0,
+      "ece": 0.2949,
+      "per_label": {
+        "electronic": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1
+        },
+        "hip-hop": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 0
+        },
+        "trap": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1
+        }
+      }
+    },
+    "mood": {
+      "count": 2,
+      "top1_accuracy": 1.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "macro_precision": 1.0,
+      "macro_recall": 1.0,
+      "ece": 0.6489,
+      "per_label": {
+        "energetic": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 2
+        }
+      }
+    },
+    "latency_ms": {
+      "mean": 15081.47,
+      "p50": 15081.47,
+      "p90": 17141.0
+    }
+  },
+  "predictions": [
+    {
+      "id": "t-061f1180",
+      "path": "audio/t-061f1180.mp3",
+      "truth": {
+        "genre": "trap",
+        "mood": "energetic"
+      },
+      "prediction": {
+        "genre": "hip-hop",
+        "genre_confidence": 0.3113,
+        "genre_top3": [
+          "hip-hop",
+          "pop",
+          "rock"
+        ],
+        "mood": "energetic",
+        "mood_confidence": 0.2624
+      },
+      "correct_top1_genre": false,
+      "correct_top3_genre": false,
+      "correct_mood": true,
+      "latency_ms": 17655.88,
+      "models": {
+        "beat": "builtin-beats-v1 (builtin-1)",
+        "key": "builtin-chroma-v1 (builtin-1)",
+        "section": "builtin-energy-v1 (builtin-1)",
+        "genre": "heuristic-v1",
+        "mood": "heuristic-v1",
+        "whisper": null,
+        "alignment": null
+      }
+    },
+    {
+      "id": "t-070b1f8f",
+      "path": "audio/t-070b1f8f.mp3",
+      "truth": {
+        "genre": "electronic",
+        "mood": "energetic"
+      },
+      "prediction": {
+        "genre": "trap",
+        "genre_confidence": 0.2785,
+        "genre_top3": [
+          "trap",
+          "electronic",
+          "rock"
+        ],
+        "mood": "energetic",
+        "mood_confidence": 0.4398
+      },
+      "correct_top1_genre": false,
+      "correct_top3_genre": true,
+      "correct_mood": true,
+      "latency_ms": 12507.06,
+      "models": {
+        "beat": "builtin-beats-v1 (builtin-1)",
+        "key": "builtin-chroma-v1 (builtin-1)",
+        "section": "builtin-energy-v1 (builtin-1)",
+        "genre": "heuristic-v1",
+        "mood": "heuristic-v1",
+        "whisper": null,
+        "alignment": null
+      }
+    }
+  ]
+}

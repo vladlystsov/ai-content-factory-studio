@@ -135,10 +135,39 @@ python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifie
 Результаты и решение `A / B / A+B` вносятся сюда после прогона. До этого UI показывает confidence
 эвристики, предупреждает при confidence < 0.5 и разрешает ручную правку жанра/настроения.
 
+### Результаты прогона (2026-12-18, реальный датасет)
+
+**Датасет (raw, как собран):** `data/dataset_ready/dataset.e2.json` — 63 трека, 132.9 мин аудио (71.9–263.7 с, median 118 с), 60 mp3 / 2 m4a / 1 wav (IEEE-float, декодирование через FFmpeg-fallback), 311.8 MB. Дублей SHA-256 нет. Категории: release 33, first_vocal 15, beats 15. Язык: ru 48, instrumental 15. `labelers: null` у всех записей (разметка одним проходом, без независимого второго слушателя).
+
+**Ограничения датасета относительно таксономии модели (`GENRE_LABELS` / `MOOD_LABELS`):**
+- жанры вне таксономии модели: `necro` (4), `witch house` (1) — модель их не может предсказать;
+- primary mood вне таксономии модели: 23/63 (`melancholic` 14, `epic` 2, `atmospheric` 2, `romantic` 1, `melodic` 1, `dreamy` 1, `hard` 1, `chill` 1) — модель отдаёт только `dark/energetic/calm/happy/sad/aggressive/neutral`;
+- in-taxonomy подмножество: genre 58/63, mood 40/63, оба 35/63;
+- дисбаланс: trap 24, electronic 12, hip-hop 6, rock/r&b/pop по 5, drill 0, lo-fi 1; mood energetic 15, melancholic 14, sad 8, calm 6, dark 6.
+- В labeler (`tools/dataset_labeler.js`) список mood шире модели (есть melancholic/dreamy/epic/...), а харнесс/модель оценивают по 7 классам — это рассинхрон таксономии, который нужно решить отдельно (расширить модель/маппинг/ограничить labeler).
+
+**Результаты (после нормализации жанров `necro -> trap`, `witch house -> electronic`; 5 треков, truth remapped post-run, predictions неизменны):**
+
+| Классификатор / срез | Genre top-1 | Genre top-3 | Genre macro-F1 | Genre ECE | Mood top-1 | Mood macro-F1 | Mood ECE | Latency mean/p50/p90 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| heuristic raw (63) | 0.1587 | 0.3810 | 0.0778 | 0.467 | 0.2063 | 0.0315 | 0.128 | 14042 / 13047 / 17517 |
+| heuristic mood in-tax (40) | — | — | — | — | 0.3250 | 0.0864 | 0.131 | — |
+| CLAP raw (63) | 0.2222 | 0.5873 | 0.2296 | 0.187 | 0.0476 | 0.0267 | 0.416 | 15141 / 13597 / 18453 |
+| CLAP mood in-tax (40) | — | — | — | — | 0.0750 | 0.0694 | 0.378 | — |
+
+Наблюдения:
+- **heuristic**: жанр почти всегда `hip-hop/trap/pop/electronic` (28/21/7/7), пропускает rock/r&b/lo-fi/drill; основная путаница `trap -> hip-hop`. Настроение перекошено в `energetic/happy` (40/21), `sad/calm/dark/aggressive/neutral` на raw почти не ловятся. Калибровка genre плохая (conf >=0.5: acc 0.114 при mean conf 0.784; conf <0.5: acc 0.179 при 0.347).
+- **CLAP (laion-clap, `630k-audioset-best.pt`, CC0-1.0, CPU)**: жанр заметно лучше heuristic (top-3 0.5873 vs 0.3810, macro-F1 0.2296 vs 0.0778), но всё ещё **ниже порога 0.75**. Путает `trap <-> hip-hop` (hip-hop предсказан 32 раза при поддержке 6), rock распознаёт точнее (precision 1.0 / recall 0.4). Настроение у CLAP **хуже heuristic** (top-1 0.0476, сильный перекос в `happy/sad/dark`), ECE 0.416 — confidence неинформативен.
+- **Latency** у обоих ~14–15 с/трек на CPU — выше критерия `<= 2 с/трек`; основная стоимость в Python DSP пайплайне (decode/features/beats/key/sections), а не в самом классификаторе. Для UX это приемлемо только как фоновый job (так и сделано), но не как быстрый inline-предикт.
+- Критерий E2 (`top-3 >= 0.75`, CPU <= 2 с/трек, confidence коррелирует с правильностью) **не выполнен** ни одним кандидатом.
+
+Артефакты: `data/e2_results/e2_heuristic_full.json`, `data/e2_results/e2_clap_full.json`, `data/e2_results/smoke_heuristic.json`, `data/e2_results/analyze_e2.py`.
+
+Артефакты: `data/e2_results/e2_heuristic_full.json`, `data/e2_results/smoke_heuristic.json`, `data/e2_results/analyze_e2.py`.
+
 ### Решение
-Предварительно (до завершения E2): `heuristic-v1` как offline fallback и временный default; выбор
-`A / B / A+B` — после прогона на реальном датасете.  
-В MVP в любом случае показываем confidence и разрешаем ручную правку.
+`heuristic-v1` остаётся **только** временным offline fallback/default (чтобы пайплайн не падал без ML-зависимостей), но по метрикам E2 **не проходит** критерий качества. Финальный выбор `A / B / A+B` отложен до результата CLAP-прогона и решения по таксономии меток.
+Обязательные следующие шаги: (1) дождаться CLAP-результата; (2) нормализовать таксономию датасета/модели (`necro/witch house`, mood-теги вроде `melancholic/epic/...` — либо маппинг, либо расширение классов/labeler); (3) добавить второго разметчика / adjudication; (4) добрать недостающие классы (drill, lo-fi) и баланс.
 
 ---
 
@@ -243,7 +272,7 @@ python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifie
 | Эксперимент | Статус | Решение | Дата |
 |---|---|---|---|
 | E1 Alignment | запланирован | — | — |
-| E2 Genre/mood | в работе (харнесс + heuristic baseline; реальный датасет и CLAP не прогнаны) | временно `heuristic-v1`, выбор A/B/A+B отложен | 2026-12-17 |
+| E2 Genre/mood | heuristic + CLAP посчитаны на 63 треках (жанры нормализованы) | оба не проходят порог E2; CLAP лучше по жанру, heuristic лучше по mood; нужна нормализация mood-таксономии + добор данных | 2026-12-18 |
 | E3 Real-time preview | запланирован | — | — |
 | E4 Full Drive scope | запланирован | — | — |
 | E5 Free stack audit | запланирован | — | — |

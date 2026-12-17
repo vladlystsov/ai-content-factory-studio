@@ -140,8 +140,14 @@ def load_audio_mono(
     header = path.read_bytes()[:12] if path.stat().st_size >= 12 else b""
     is_wav = header[:4] == b"RIFF" and header[8:12] == b"WAVE"
     if is_wav:
-        samples, sr = _read_wav_samples(path)
-        format_name = "wav"
+        try:
+            samples, sr = _read_wav_samples(path)
+            format_name = "wav"
+        except AudioDecodeError:
+            # Unsupported WAV variant (e.g. float32). Fall back to FFmpeg when available.
+            samples = _decode_with_ffmpeg(path, settings, target_sr)
+            sr = target_sr
+            format_name = "wav"
     else:
         samples = _decode_with_ffmpeg(path, settings, target_sr)
         sr = target_sr

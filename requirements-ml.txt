@@ -3,6 +3,10 @@
 #   pip install -r requirements-ml.txt
 # CLAP weights are downloaded on first use by laion-clap (`model.load_ckpt()`), which
 # requires internet access and several GB of disk; the base app and tests never import this.
+# laion-clap imports torchvision but does not declare it as a dependency.
+# On CPU-only / low-disk machines install torch/torchvision from the CPU index first:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 laion-clap>=1.1.6
 torch>=2.3
+torchvision>=0.18
 numpy>=1.26
