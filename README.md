@@ -17,6 +17,8 @@
 - [UI Flows](docs/UI_FLOWS.md) — карта экранов, wireframes, состояния, горячие клавиши.
 - [Evaluations](docs/EVALUATIONS.md) — эксперименты: alignment, жанр, real-time preview, Drive, бесплатность стека.
 - [Roadmap](docs/ROADMAP.md) — этапы, оценки, зависимости.
+- [Editor UI Contract](docs/EDITOR_UI_CONTRACT.md) — границы UI-трека редактора, API, mock-стратегия, фазы.
+- [Contributing](CONTRIBUTING.md) — роли, ветки, PR-процесс, правила кода и безопасности.
 - [Decisions](docs/DECISIONS.md) — принятые решения (ADR) и открытые вопросы.
 - [AI Handoff Prompt](docs/AI_HANDOFF_PROMPT.md) — готовый промпт для передачи проекта другой нейросети.
 
@@ -34,8 +36,14 @@
   наличие вокала, `TrackAnalysis` + версии моделей, `track_analysis.json`), очередь задач с
   SSE-прогрессом и отменой, UI карточки трека (график энергии/секций, правка BPM/key/genre/mood,
   «Переанализировать»).
+- **Редактор (CapCut-style Pro mode) — параллельный UI-трек, каркас готов:** полноэкранная
+  рабочая область `web/src/editor/**` открывается кнопкой «Открыть редактор» в карточке проекта
+  (медиа-бин, превью 9:16, инспектор, таймлайн). Ведёт `@Himax94` в `web/src/editor/**` через PR;
+  контракт и план фаз — `docs/EDITOR_UI_CONTRACT.md`, правила — `CONTRIBUTING.md`. Пока панели
+  наполняются на mock-данных, по мере готовности API M3–M5 переключаются на live.
 - CLI-пайплайн `ai-content-factory/` реализован и проверен на реальном треке.
-- Следующий milestone: **M3** — LRC Studio (транскрибация/alignment, редактор LRC).
+- Следующий milestone: **M3** — LRC Studio (backend: транскрибация/alignment, lyrics API; UI-трек
+  редактора стартует параллельно на mock-данных).
 - Открытый хвост M2: **E2** (жанр/настроение) — харнесс `scripts/evaluate_genre_mood.py` готов,
   но реальный размеченный датасет 40–60 треков и веса CLAP не прогнаны; временный default —
   офлайн-эвристика `heuristic-v1`. Подробности и инструкция прогона — `docs/EVALUATIONS.md §3`.
@@ -128,6 +136,9 @@ python scripts/generate_fixtures.py
 `ACF_JOBS_INLINE=false`, `ACF_JOB_POLL_INTERVAL=0.25`. Для `clap` — опциональный
 `pip install -r requirements-ml.txt` (тяжёлые `laion-clap`/`torch`, не ставятся в CI; без них
 анализатор откатывается на эвристику). Харнесс E2: `scripts/evaluate_genre_mood.py --dataset ...`.
+Разметка E2-датасета: откройте `tools/dataset_labeler.html` в Edge/Chrome (статическая страница без
+сборки и сервера), выберите папку датасета и добавляйте треки — результат `dataset.e2.json` подаётся
+в харнесс E2.
 
 ## Структура
 
@@ -163,14 +174,19 @@ app/
 migrations/                   # Alembic (0001_m1_init, 0002_m2_import)
 alembic.ini
 web/                          # React + Vite + TypeScript (Dashboard M1 + трек-панель M2)
+  src/editor/                 # CapCut-style Pro-редактор (UI-трек @Himax94, см. docs/EDITOR_UI_CONTRACT.md)
 skills/                       # SKILL.md + schema.json + examples.json
 scripts/generate_fixtures.py
 scripts/evaluate_genre_mood.py  # E2-харнесс: метрики жанра/настроения, ECE, латентность
 requirements-ml.txt           # опциональные тяжёлые ML-зависимости (laion-clap/torch) для E2
 tests/                        # pytest, in-memory фейки OAuth/Drive, фикстуры (clicks.wav, e2_smoke.json)
+tools/                        # dataset_labeler.* — офлайн-страница разметки E2-датасета (без сборки/сервера)
 docs/
 ai-content-factory/           # legacy CLI (референс)
-.github/workflows/ci.yml      # Windows CI: backend + frontend
+CONTRIBUTING.md               # роли, ветки, PR-процесс, правила кода/секретов
+.github/CODEOWNERS            # владельцы путей (@Himax94 — web/src/editor/**)
+.github/pull_request_template.md
+.github/workflows/ci.yml      # Windows CI: backend + frontend (push main + pull_request)
 ```
 
 ## Текущий CLI (legacy)

@@ -1,0 +1,9 @@
+# Owners by path. Branch protection/review enforcement requires GitHub Pro for private
+# repositories; until then this file documents ownership and auto-requests reviewers.
+
+# Default owner (backend, contracts, shared frontend, docs, CI)
+* @vladlystsov
+
+# Editor UI workstream (CapCut-style Pro mode)
+/web/src/editor/ @Himax94 @vladlystsov
+/docs/EDITOR_UI_CONTRACT.md @Himax94 @vladlystsov

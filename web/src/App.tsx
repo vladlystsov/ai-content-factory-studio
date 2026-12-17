@@ -26,6 +26,7 @@ import {
   type SyncOutcome,
 } from "./api";
 import { TrackPanel } from "./TrackPanel";
+import { EditorWorkspace } from "./editor/EditorWorkspace";
 
 const STATUS_LABEL: Record<string, string> = {
   ok: "OK",
@@ -383,6 +384,7 @@ function ProjectDetailModal({
   const [name, setName] = useState(detail?.manifest.name ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
 
   useEffect(() => {
     setName(detail?.manifest.name ?? "");
@@ -417,6 +419,7 @@ function ProjectDetailModal({
   };
 
   return (
+    <>
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Проект">
       <div className="modal modal-wide">
         <div className="modal-head">
@@ -439,6 +442,19 @@ function ProjectDetailModal({
           {project.last_sync_error && (
             <div className="alert alert-error">Синхронизация: {project.last_sync_error}</div>
           )}
+
+          <div className="editor-entry">
+            <div className="editor-entry-text">
+              <strong>Редактор (Pro)</strong>
+              <span>
+                CapCut-style рабочая область: LRC-студия, таймлайн с бит-сеткой, превью 9:16,
+                storyboard, стили, QA и рендер-очередь. Сейчас доступен каркас (M3–M5 в разработке).
+              </span>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditorOpen(true)}>
+              Открыть редактор
+            </button>
+          </div>
 
           <div className="stat-row">
             <div className="stat">
@@ -542,6 +558,16 @@ function ProjectDetailModal({
         </div>
       </div>
     </div>
+    {editorOpen && (
+      <EditorWorkspace
+        projectId={project.id}
+        manifest={manifest}
+        onClose={() => setEditorOpen(false)}
+        onManifest={onManifest}
+        onChanged={onChanged}
+      />
+    )}
+    </>
   );
 }
 
