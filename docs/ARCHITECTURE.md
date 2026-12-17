@@ -57,8 +57,7 @@
 - **FastAPI + Pydantic v2** — API и контракты.
 - **SQLAlchemy 2 + Alembic** — БД и миграции.
 - **Uvicorn** — ASGI.
-- **Authlib** — Google OAuth 2.0 + PKCE.
-- **httpx / google-api-python-client** — Google Drive API.
+- **httpx** — Google OAuth 2.0 + PKCE (собственный минимальный клиент) и Google Drive API v3.
 - **SSE** (или WebSocket) — прогресс задач.
 
 ### Media / AI
@@ -198,6 +197,19 @@ render_variant
 ---
 
 ## 5. Google OAuth и Drive
+
+> **Реализовано в M1** (`app/auth/`, `app/drive/`, `app/projects/`, `app/api/auth_routes.py`, `app/api/project_routes.py`):
+> Authorization Code + PKCE (S256) на `httpx` без Authlib; `state` + `code_verifier` хранятся в таблице
+> `oauth_states` и одноразовы; сессия — HttpOnly-cookie `acf_session` (`SameSite=Lax`), в БД только SHA-256
+> токена; access/refresh token шифруются Fernet (`TOKEN_ENCRYPTION_KEY` или `workspace/.token_key`).
+> `DriveClient` (Protocol) реализован `GoogleDriveClient` (multipart + resumable upload, changes, about)
+> и in-memory фейком в тестах; режим `DRIVE_SCOPE=full|file` определяет scopes.
+> Папка проекта в Drive: `<DRIVE_ROOT_FOLDER>/<slug>__<project_id>/project.json`.
+> Синхронизация `project.json`: локальный манифест — источник истины; при расхождении ревизий
+> (`revision`) сохраняется `project.json.bak` и `project.conflict.<timestamp>.json` (локально и в Drive),
+> побеждает версия с большим `(revision, updated_at)`. Повторный вход при истёкшем refresh token:
+> `oauth_tokens.reauth_required`, UI показывает баннер «Войти снова», `/api/me` отдаёт `drive.reauth_required`.
+> Схема БД — Alembic (`migrations/`), `alembic upgrade head` выполняется при старте приложения.
 
 ### 5.1 OAuth
 - **Web:** Authorization Code + PKCE, redirect URI приложения.

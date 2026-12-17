@@ -35,10 +35,10 @@ def meta(settings: SettingsDep) -> dict:
         "name": settings.app_name,
         "version": __version__,
         "schema_version": SCHEMA_VERSION,
-        "milestone": "M0",
+        "milestone": "M1",
         "milestones": [
-            {"id": "M0", "title": "Foundations", "status": "in_progress"},
-            {"id": "M1", "title": "Auth + Drive + Projects", "status": "planned"},
+            {"id": "M0", "title": "Foundations", "status": "done"},
+            {"id": "M1", "title": "Auth + Drive + Projects", "status": "in_progress"},
             {"id": "M2", "title": "Import + Analysis", "status": "planned"},
             {"id": "M3", "title": "LRC Studio", "status": "planned"},
             {"id": "M4", "title": "Footage + Style + EDL", "status": "planned"},

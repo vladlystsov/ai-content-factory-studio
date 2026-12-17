@@ -158,6 +158,40 @@ def _check_nvidia() -> CheckResult:
     )
 
 
+def _check_google(settings: Settings) -> CheckResult:
+    if settings.google_configured:
+        return CheckResult(
+            id="auth.google",
+            label="Google OAuth",
+            status="ok",
+            detail=f"configured (Drive scope mode: {settings.drive_scope})",
+        )
+    return CheckResult(
+        id="auth.google",
+        label="Google OAuth",
+        status="warn",
+        detail="GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set; local mode still works",
+    )
+
+
+def _check_token_key(settings: Settings) -> CheckResult:
+    if settings.token_encryption_key:
+        detail = "TOKEN_ENCRYPTION_KEY is set"
+        ok = True
+    elif settings.token_key_path.is_file():
+        detail = "local key file exists in workspace"
+        ok = True
+    else:
+        detail = "local key file will be created on first login"
+        ok = False
+    return CheckResult(
+        id="storage.token_key",
+        label="Token encryption",
+        status="ok" if ok else "warn",
+        detail=detail,
+    )
+
+
 def run_diagnostics(settings: Settings) -> dict:
     """Inspect local environment and return a JSON-serializable report."""
     checks: list[CheckResult] = [
@@ -171,6 +205,8 @@ def run_diagnostics(settings: Settings) -> dict:
         _check_ffmpeg("ffprobe", settings.ffprobe_path),
         _check_nvidia(),
         _check_workspace(settings.workspace_root),
+        _check_google(settings),
+        _check_token_key(settings),
     ]
 
     if any(check.status == "error" for check in checks):
