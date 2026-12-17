@@ -18,6 +18,7 @@
 - [Evaluations](docs/EVALUATIONS.md) — эксперименты: alignment, жанр, real-time preview, Drive, бесплатность стека.
 - [Roadmap](docs/ROADMAP.md) — этапы, оценки, зависимости.
 - [Decisions](docs/DECISIONS.md) — принятые решения (ADR) и открытые вопросы.
+- [AI Handoff Prompt](docs/AI_HANDOFF_PROMPT.md) — готовый промпт для передачи проекта другой нейросети.
 
 ## Статус
 
