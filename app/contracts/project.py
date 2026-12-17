@@ -62,6 +62,20 @@ class TrackSummary(ACFModel):
     duration_sec: float = Field(ge=0)
 
 
+class TrackAnalysisRef(ACFModel):
+    """Pointer to the portable `track_analysis.json` for the active track."""
+
+    track_id: str
+    path: str
+    version: int = Field(default=1, ge=1)
+    analysis_version: str | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _validate_path(cls, value: str) -> str:
+        return ensure_relative_path(value)
+
+
 class LyricsRef(ACFModel):
     document_id: str
     path: str
@@ -137,6 +151,7 @@ class ProjectManifest(ACFModel):
     status: ProjectStatus = ProjectStatus.DRAFT
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
     track: TrackSummary | None = None
+    analysis: TrackAnalysisRef | None = None
     assets: list[AssetRef] = Field(default_factory=list)
     lyrics: LyricsRef | None = None
     edl: EdlRef | None = None

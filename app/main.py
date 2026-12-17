@@ -9,16 +9,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api.asset_routes import router as asset_router
 from app.api.auth_routes import api_auth_router, auth_router
 from app.api.errors import register_exception_handlers
+from app.api.job_routes import router as job_router
 from app.api.project_routes import router as project_router
 from app.api.routes import router
+from app.api.track_routes import router as track_router
 from app.auth.google import GoogleOAuthClient
 from app.config import Settings, get_settings
 from app.db.base import Database
 from app.db.migrate import run_migrations
 from app.drive.client import DriveClient, GoogleDriveClient
+from app.jobs.runtime import JobRuntime
 from app.security.crypto import TokenCipher, load_or_create_key
+from app.tracks.handler import make_analyze_track_handler
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WEB_DIST = ROOT_DIR / "web" / "dist"
@@ -46,11 +51,24 @@ def create_app(
         lambda access_token: GoogleDriveClient.from_settings(access_token, app_settings)
     )
 
+    job_runtime = JobRuntime(
+        database=db,
+        settings=app_settings,
+        handlers={
+            "analyze_track": make_analyze_track_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            )
+        },
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
             yield
         finally:
+            job_runtime.shutdown()
             db.dispose()
 
     app = FastAPI(
@@ -64,6 +82,7 @@ def create_app(
     app.state.cipher = cipher
     app.state.oauth = oauth_client
     app.state.drive_factory = resolved_drive_factory
+    app.state.job_runtime = job_runtime
 
     app.add_middleware(
         CORSMiddleware,
@@ -77,6 +96,9 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(api_auth_router)
     app.include_router(project_router)
+    app.include_router(asset_router)
+    app.include_router(track_router)
+    app.include_router(job_router)
     app.dependency_overrides[get_settings] = lambda: app_settings
 
     if WEB_DIST.is_dir():

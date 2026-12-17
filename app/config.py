@@ -74,6 +74,14 @@ class Settings(BaseSettings):
         default=True, validation_alias=_env("LOCAL_MODE_ENABLED")
     )
 
+    # M2 import + analysis
+    genre_classifier: str = Field(
+        default="heuristic", validation_alias=_env("GENRE_CLASSIFIER")
+    )
+    max_upload_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
+    jobs_inline: bool = False
+    job_poll_interval: float = Field(default=0.25, gt=0)
+
     @field_validator(
         "google_client_id",
         "google_client_secret",

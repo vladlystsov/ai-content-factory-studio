@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "e2-smoke-synthetic",
+  "description": "Smoke manifest for the E2 harness only. Not a real evaluation dataset: a single synthetic click track with a guessed label.",
+  "tracks": [
+    {
+      "id": "smoke-clicks",
+      "path": "clicks.wav",
+      "genre": "electronic",
+      "mood": "energetic"
+    }
+  ]
+}

@@ -28,12 +28,22 @@
   Google OAuth 2.0 + PKCE, зашифрованные токены, сессии, SQLite + Alembic, Google Drive (папка
   `AI Content Factory`, папка проекта, `project.json`, resumable upload, `changes`, `about.get`),
   режимы `full` и `file`, проекты с ревизиями и разрешением конфликтов, storage dashboard, локальный режим.
+- **M2 Import + Analysis — реализовано (код и автотесты; E2 требует реального датасета и весов CLAP):**
+  загрузка ассетов (multipart, SHA-256, dedupe, локальный кэш, ffprobe с fallback на WAV), треки,
+  офлайн-анализ (BPM, beat grid, downbeats, тональность, кривая энергии, секции, жанр/настроение,
+  наличие вокала, `TrackAnalysis` + версии моделей, `track_analysis.json`), очередь задач с
+  SSE-прогрессом и отменой, UI карточки трека (график энергии/секций, правка BPM/key/genre/mood,
+  «Переанализировать»).
 - CLI-пайплайн `ai-content-factory/` реализован и проверен на реальном треке.
-- Следующий milestone: **M2** — импорт аудио/видео, анализ трека (BPM, доли, секции, жанр/настроение).
+- Следующий milestone: **M3** — LRC Studio (транскрибация/alignment, редактор LRC).
+- Открытый хвост M2: **E2** (жанр/настроение) — харнесс `scripts/evaluate_genre_mood.py` готов,
+  но реальный размеченный датасет 40–60 треков и веса CLAP не прогнаны; временный default —
+  офлайн-эвристика `heuristic-v1`. Подробности и инструкция прогона — `docs/EVALUATIONS.md §3`.
 
 ## Быстрый старт (ACF Studio)
 
-Требования: Windows 10/11, Python 3.11+, Node.js 20+, FFmpeg (для media-задач).
+Требования: Windows 10/11, Python 3.11+, Node.js 20+. FFmpeg/ffprobe нужны для импорта и анализа
+не-WAV аудио и видео; WAV анализируется офлайн без FFmpeg (stdlib `wave` + встроенный DSP).
 
 ```powershell
 # Backend
@@ -99,6 +109,26 @@ python scripts/generate_fixtures.py
 - `POST /api/drive/refresh` — поиск новых папок проектов в Drive + `changes.list`.
 - `GET /api/storage`, `GET /api/projects/{id}/storage`, `GET /api/diagnostics`, `GET /api/meta`.
 
+### M2 API (кратко)
+
+- `POST /api/projects/{id}/assets` — multipart-загрузка (`file`, опционально `kind`, `role`): SHA-256,
+  dedupe в рамках проекта (повторный файл возвращает существующий ассет с `deduped: true`), кэш
+  `workspace/cache/<sha256>`, файл проекта — в `workspace/<user>/projects/<project>/<kind>/`.
+- `GET /api/projects/{id}/assets`, `DELETE /api/assets/{id}`, `GET /api/assets/{id}/stream`.
+- `POST /api/projects/{id}/tracks` (`asset_id`), `GET /api/projects/{id}/tracks`, `GET /api/tracks/{id}`.
+- `POST /api/tracks/{id}/analyze` — ставит задачу `analyze_track` (повторный вызов возвращает активную
+  задачу; выполняется в фоне), `GET /api/tracks/{id}/analysis` — `TrackAnalysis` из БД или
+  `tracks/<track_id>/track_analysis.json`.
+- `PATCH /api/tracks/{id}` — ручная правка BPM, тональности, жанра, настроения и др.; обновляет БД,
+  `track_analysis.json` и `project.json` (растёт `revision`).
+- `GET /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/events` (SSE),
+  `POST /api/jobs/{id}/cancel`.
+
+Переменные M2: `ACF_GENRE_CLASSIFIER=heuristic|clap`, `ACF_MAX_UPLOAD_BYTES` (по умолчанию 512 MiB),
+`ACF_JOBS_INLINE=false`, `ACF_JOB_POLL_INTERVAL=0.25`. Для `clap` — опциональный
+`pip install -r requirements-ml.txt` (тяжёлые `laion-clap`/`torch`, не ставятся в CI; без них
+анализатор откатывается на эвристику). Харнесс E2: `scripts/evaluate_genre_mood.py --dataset ...`.
+
 ## Структура
 
 ```text
@@ -109,25 +139,35 @@ app/
     routes.py                 # /api/health, /api/diagnostics, /api/meta
     auth_routes.py            # Google OAuth, локальный вход, /api/me, /api/settings
     project_routes.py         # проекты, sync, drive refresh, storage
+    asset_routes.py           # загрузка/список/stream/удаление ассетов (M2)
+    track_routes.py           # треки, анализ, ручная правка (M2)
+    job_routes.py             # задачи, SSE-прогресс, отмена (M2)
     deps.py, errors.py        # DI и единый формат ошибок {code, message}
   auth/google.py, service.py  # OAuth 2.0 + PKCE, refresh, revoke, сессии
   security/crypto.py          # Fernet-шифрование токенов, ключ в workspace
   security/sessions.py        # session token, SHA-256, PKCE
-  db/models.py, base.py       # SQLAlchemy 2: users, sessions, oauth_tokens, oauth_states, workspaces, projects
+  db/models.py, base.py       # SQLAlchemy 2: users, sessions, tokens, workspaces, projects, assets, tracks, jobs
   db/migrate.py               # alembic upgrade head при старте
   drive/client.py             # GoogleDriveClient (REST v3, resumable upload, changes, about)
   drive/service.py            # токены → авторизованные Drive-клиенты, reauth_required
-  projects/service.py         # project.json, ревизии, конфликты, discovery, storage
+  projects/service.py         # project.json, ревизии, конфликты, discovery, storage, mutate_manifest
+  assets/service.py           # upload, SHA-256, dedupe, кэш, ffprobe, удаление (M2)
+  tracks/service.py, handler.py  # треки, сохранение/переиспользование анализа, job analyze_track
+  analysis/                   # офлайн-анализ: DSP/FFT, BPM, доли, тональность, секции, жанр/настроение, вокал
+  jobs/queue.py, runtime.py, service.py  # JobQueue (inline/local thread), JobRuntime, статусы, SSE
+  media/probe.py, audio_io.py, tools.py  # ffprobe (fallback WAV), декодирование в mono PCM, поиск FFmpeg
   contracts/                  # Pydantic-контракты всех JSON-артефактов
   lyrics/lrc.py               # simple/enhanced LRC парсер и экспорт
   media/cut_builder.py        # каты по битам + квантование к кадрам
   services/diagnostics.py     # проверка FFmpeg, GPU, workspace, Google OAuth, ключа
-migrations/                   # Alembic (0001_m1_init)
+migrations/                   # Alembic (0001_m1_init, 0002_m2_import)
 alembic.ini
-web/                          # React + Vite + TypeScript (Dashboard M1)
+web/                          # React + Vite + TypeScript (Dashboard M1 + трек-панель M2)
 skills/                       # SKILL.md + schema.json + examples.json
 scripts/generate_fixtures.py
-tests/                        # pytest, in-memory фейки OAuth/Drive, tests/fixtures
+scripts/evaluate_genre_mood.py  # E2-харнесс: метрики жанра/настроения, ECE, латентность
+requirements-ml.txt           # опциональные тяжёлые ML-зависимости (laion-clap/torch) для E2
+tests/                        # pytest, in-memory фейки OAuth/Drive, фикстуры (clicks.wav, e2_smoke.json)
 docs/
 ai-content-factory/           # legacy CLI (референс)
 .github/workflows/ci.yml      # Windows CI: backend + frontend
@@ -151,4 +191,5 @@ python main.py
 1. Скопировать/клонировать репозиторий.
 2. Прочитать `docs/PRODUCT_SPEC.md`, `docs/ROADMAP.md`, `docs/EVALUATIONS.md`.
 3. Установить зависимости по быстрому старту выше.
-4. Следующий шаг — M2: импорт и анализ трека.
+4. Следующий шаг — M3 (LRC Studio); перед этим по возможности закрыть E2 на реальном датасете
+   (`docs/EVALUATIONS.md §3`).

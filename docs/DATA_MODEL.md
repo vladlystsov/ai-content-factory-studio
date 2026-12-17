@@ -128,6 +128,8 @@
 | language | TEXT NULL | |
 | duration_sec | REAL | |
 | analysis_json | JSON | полный `TrackAnalysis` |
+| analysis_path | TEXT NULL | путь к `tracks/<track_id>/track_analysis.json` (M2) |
+| analysis_revision | INTEGER | растёт при каждом анализе/правке (M2) |
 | analysis_version | TEXT | модель/версия |
 | created_at | TIMESTAMP | |
 | updated_at | TIMESTAMP | |
@@ -305,11 +307,12 @@
 | type | TEXT | analyze_track/generate_lrc/render/qa/sync |
 | project_id | UUID FK | |
 | payload_json | JSON | |
-| status | TEXT | |
+| status | TEXT | queued/running/done/failed/cancelled |
 | progress | REAL | |
 | stage | TEXT | |
 | result_json | JSON NULL | |
 | error | TEXT NULL | |
+| cancel_requested | BOOLEAN | кооперативная отмена (M2) |
 | created_at | TIMESTAMP | |
 | started_at | TIMESTAMP NULL | |
 | finished_at | TIMESTAMP NULL | |
@@ -354,6 +357,12 @@
     "genre": "trap",
     "mood": "dark",
     "duration_sec": 180.0
+  },
+  "analysis": {
+    "track_id": "t1",
+    "path": "tracks/t1/track_analysis.json",
+    "version": 1,
+    "analysis_version": "builtin-1+heuristic-v1"
   },
   "assets": [
     {

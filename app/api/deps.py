@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.assets.service import AssetService
 from app.auth.google import GoogleOAuthClient
 from app.auth.service import AuthService, get_or_create_workspace
 from app.config import Settings
@@ -14,8 +15,10 @@ from app.db.base import Database
 from app.db.models import User, UserSession, Workspace
 from app.drive.client import DriveClient
 from app.drive.service import DriveService
+from app.jobs.runtime import JobRuntime
 from app.projects.service import ProjectService
 from app.security.crypto import TokenCipher
+from app.tracks.service import TrackService
 from app.utils.device import resolve_device_id
 
 DriveFactory = Callable[[str], DriveClient]
@@ -51,8 +54,14 @@ def get_drive_factory(request: Request) -> DriveFactory:
     return request.app.state.drive_factory
 
 
+def get_job_runtime(request: Request) -> JobRuntime:
+    return request.app.state.job_runtime
+
+
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+DatabaseDep = Annotated[Database, Depends(get_database)]
 DbDep = Annotated[Session, Depends(get_db)]
+JobRuntimeDep = Annotated[JobRuntime, Depends(get_job_runtime)]
 CipherDep = Annotated[TokenCipher, Depends(get_cipher)]
 OAuthDep = Annotated[GoogleOAuthClient, Depends(get_oauth)]
 DriveFactoryDep = Annotated[DriveFactory, Depends(get_drive_factory)]
@@ -103,6 +112,29 @@ def get_project_service(
 
 
 ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
+
+
+def get_asset_service(
+    settings: SettingsDep,
+    db: DbDep,
+    projects: ProjectServiceDep,
+) -> AssetService:
+    return AssetService(db=db, settings=settings, projects=projects)
+
+
+AssetServiceDep = Annotated[AssetService, Depends(get_asset_service)]
+
+
+def get_track_service(
+    settings: SettingsDep,
+    db: DbDep,
+    projects: ProjectServiceDep,
+    runtime: JobRuntimeDep,
+) -> TrackService:
+    return TrackService(db=db, settings=settings, projects=projects, runtime=runtime)
+
+
+TrackServiceDep = Annotated[TrackService, Depends(get_track_service)]
 
 
 @dataclass(frozen=True)

@@ -136,6 +136,15 @@
 - `track_analysis.json` сохраняется и переиспользуется.
 - Анализ не блокирует UI.
 
+### Статус (2026-12-17)
+- Реализовано и покрыто тестами: upload + SHA-256 + dedupe + локальный кэш + ffprobe (с fallback на
+  stdlib `wave` для WAV), `assets`/`tracks`/`jobs` (миграция `0002_m2_import`), офлайн-анализ
+  (BPM, beat grid, downbeats, key/mode, energy curve, sections, genre/mood, vocal presence,
+  `TrackAnalysis` + версии моделей, `track_analysis.json`), очередь задач с SSE-прогрессом и отменой,
+  UI карточки трека (график энергии/секций, правка BPM/key/genre/mood, «Переанализировать»).
+- Открыто: **E2** — харнесс `scripts/evaluate_genre_mood.py` готов, но реальный датасет 40–60 треков
+  и веса CLAP не прогнаны; временный default — `heuristic-v1`. Детали — `docs/EVALUATIONS.md §3`.
+
 ---
 
 ## 6. M3 — LRC Studio

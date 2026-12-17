@@ -42,8 +42,8 @@ def test_meta(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["milestone"] == "M1"
+    assert payload["milestone"] == "M2"
     milestones = {item["id"]: item["status"] for item in payload["milestones"]}
     assert milestones["M0"] == "done"
-    assert milestones["M1"] == "in_progress"
-    assert milestones["M2"] == "planned"
+    assert milestones["M1"] == "done"
+    assert milestones["M2"] == "in_progress"

@@ -301,11 +301,16 @@ AI Content Factory/
 ## 6. Медиа-пайплайн
 
 ### 6.1 Анализ трека
-- `librosa.beat.beat_track` + onset envelope + downbeat heuristic.
-- Энергия по окнам, spectral flux, low-band energy, spectral centroid.
-- Секции: кластеризация признаков + эвристики по повторяемости.
-- Жанр/настроение: кандидаты CLAP zero-shot и специализированный ONNX-классификатор; выбор по E2 (`docs/EVALUATIONS.md`).
-- Вокал: Whisper VAD / energy in vocal band.
+- `librosa.beat.beat_track` + onset envelope + downbeat heuristic (целевой ориентир).
+- **M2 (реализовано офлайн, без тяжёлых зависимостей):** собственный stdlib-DSP в `app/analysis/`
+  (radix-2 FFT, onset/энергия по окнам, автокорреляция темпа с лог-гауссовым приором, comb-фаза и
+  least-squares подгонка битов, downbeat по 4-дольному акценту, key по Krumhansl, эвристические
+  секции и vocal presence). WAV декодируется stdlib `wave`; для остальных форматов — FFmpeg.
+- Жанр/настроение: интерфейс классификатора (`heuristic-v1` по умолчанию; `ClapClassifier` —
+  zero-shot через ленивый импорт `laion-clap`/`torch`, fallback на эвристику). Выбор модели — по E2
+  (`docs/EVALUATIONS.md`). В M2 E2-харнесс готов, но реальный датасет/веса не прогнаны.
+- Jobs: `JobQueue` (`LocalJobQueue` — фоновый daemon-thread, `InlineJobQueue` — для тестов),
+  `JobRuntime` с прогрессом/стадиями/кооперативной отменой, SSE `GET /api/jobs/{id}/events`.
 
 ### 6.2 LRC
 - Whisper large-v3, `word_timestamps=True`.

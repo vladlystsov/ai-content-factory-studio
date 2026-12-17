@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -311,6 +312,35 @@ class ProjectService:
         self._apply_manifest_to_project(project, manifest)
         self.db.commit()
         outcome = self.sync_project(user=user, workspace=workspace, project=project)
+        return outcome, manifest
+
+    def mutate_manifest(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        project: Project,
+        mutate: Callable[[ProjectManifest], bool],
+        sync: bool = True,
+    ) -> tuple[SyncOutcome | None, ProjectManifest]:
+        """Apply a change to `project.json`, bump revision and optionally sync to Drive.
+
+        `mutate` returns True when the manifest changed.
+        """
+        project_dir = self.project_dir(user.id, project.id)
+        manifest = read_manifest(project_dir)
+        changed = mutate(manifest)
+        if not changed:
+            return None, manifest
+        manifest.revision = manifest.revision + 1
+        manifest.updated_at = utcnow_iso()
+        manifest.device_id = self.device_id
+        write_manifest(project_dir, manifest, backup=True)
+        self._apply_manifest_to_project(project, manifest)
+        self.db.commit()
+        outcome = (
+            self.sync_project(user=user, workspace=workspace, project=project) if sync else None
+        )
         return outcome, manifest
 
     def delete_project(self, workspace: Workspace, project_id: str) -> None:

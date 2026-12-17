@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import platform
 import shutil
 import subprocess
@@ -9,6 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from app.config import Settings
+from app.media.tools import find_ffmpeg_tool
 
 
 @dataclass(frozen=True)
@@ -18,35 +18,6 @@ class CheckResult:
     status: str
     detail: str
     path: str | None = None
-
-
-def _find_ffmpeg_tool(name: str, configured: str | None) -> Path | None:
-    candidates: list[Path] = []
-    if configured:
-        candidates.append(Path(configured))
-
-    found = shutil.which(name)
-    if found:
-        candidates.append(Path(found))
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        winget_root = Path(local_app_data) / "Microsoft" / "WinGet" / "Packages"
-        if winget_root.exists():
-            for package_dir in winget_root.glob("Gyan.FFmpeg*"):
-                candidates.extend(package_dir.glob(f"**/bin/{name}.exe"))
-
-    candidates.extend(
-        [
-            Path(r"C:\ffmpeg\bin") / f"{name}.exe",
-            Path(r"C:\Program Files\ffmpeg\bin") / f"{name}.exe",
-        ]
-    )
-
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
 
 
 def _probe_version(executable: Path) -> str | None:
@@ -67,7 +38,7 @@ def _probe_version(executable: Path) -> str | None:
 
 
 def _check_ffmpeg(name: str, configured: str | None) -> CheckResult:
-    executable = _find_ffmpeg_tool(name, configured)
+    executable = find_ffmpeg_tool(name, configured)
     if executable is None:
         return CheckResult(
             id=f"media.{name}",

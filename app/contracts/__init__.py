@@ -33,6 +33,7 @@ from app.contracts.project import (
     ProjectManifest,
     ProjectSettings,
     RenderRef,
+    TrackAnalysisRef,
     TrackSummary,
 )
 from app.contracts.promo import MomentAnalysis, PromoPlan, PromoValidation
@@ -100,6 +101,7 @@ __all__ = [
     "SubtitleEvent",
     "Subtitles",
     "TrackAnalysis",
+    "TrackAnalysisRef",
     "TrackSummary",
     "VideoSegment",
     "VideoTrack",

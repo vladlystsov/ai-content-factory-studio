@@ -3,10 +3,13 @@ from __future__ import annotations
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from app.assets.service import AssetNotFound, AssetValidationError
 from app.auth.google import OAuthError
 from app.drive.client import DriveAuthError, DriveError
 from app.drive.service import DriveNotConnected, DriveReauthRequired
+from app.jobs.service import JobNotFound, JobValidationError
 from app.projects.service import ProjectCorruptError, ProjectNotFound, ProjectValidationError
+from app.tracks.service import AnalysisNotFound, TrackNotFound, TrackValidationError
 
 
 def error_payload(code: str, message: str) -> dict:
@@ -53,3 +56,31 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(OAuthError)
     async def _oauth_error(_request: Request, exc: OAuthError) -> JSONResponse:
         return _response(502, "oauth_error", f"Ошибка Google OAuth: {exc.code}")
+
+    @app.exception_handler(AssetNotFound)
+    async def _asset_not_found(_request: Request, _exc: AssetNotFound) -> JSONResponse:
+        return _response(404, "asset_not_found", "Ассет не найден")
+
+    @app.exception_handler(AssetValidationError)
+    async def _asset_validation(_request: Request, exc: AssetValidationError) -> JSONResponse:
+        return _response(400, "invalid_asset", str(exc))
+
+    @app.exception_handler(TrackNotFound)
+    async def _track_not_found(_request: Request, _exc: TrackNotFound) -> JSONResponse:
+        return _response(404, "track_not_found", "Трек не найден")
+
+    @app.exception_handler(TrackValidationError)
+    async def _track_validation(_request: Request, exc: TrackValidationError) -> JSONResponse:
+        return _response(400, "invalid_track", str(exc))
+
+    @app.exception_handler(AnalysisNotFound)
+    async def _analysis_not_found(_request: Request, exc: AnalysisNotFound) -> JSONResponse:
+        return _response(404, "analysis_not_found", str(exc))
+
+    @app.exception_handler(JobNotFound)
+    async def _job_not_found(_request: Request, _exc: JobNotFound) -> JSONResponse:
+        return _response(404, "job_not_found", "Задача не найдена")
+
+    @app.exception_handler(JobValidationError)
+    async def _job_validation(_request: Request, exc: JobValidationError) -> JSONResponse:
+        return _response(400, "invalid_job", str(exc))

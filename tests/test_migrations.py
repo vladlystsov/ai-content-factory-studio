@@ -11,7 +11,17 @@ from sqlalchemy import create_engine, inspect
 from app.db.models import Base
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_TABLES = {"users", "sessions", "oauth_tokens", "oauth_states", "workspaces", "projects"}
+EXPECTED_TABLES = {
+    "users",
+    "sessions",
+    "oauth_tokens",
+    "oauth_states",
+    "workspaces",
+    "projects",
+    "assets",
+    "tracks",
+    "jobs",
+}
 
 
 def _config(url: str) -> Config:

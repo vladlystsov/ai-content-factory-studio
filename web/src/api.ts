@@ -99,6 +99,45 @@ export type ProjectSettings = {
   default_style_id: string | null;
 };
 
+export type TrackSummaryInfo = {
+  asset_id: string;
+  title: string;
+  artist: string;
+  category: string | null;
+  bpm: number | null;
+  key: string | null;
+  genre: string | null;
+  mood: string | null;
+  language: string | null;
+  duration_sec: number;
+};
+
+export type TrackAnalysisRef = {
+  track_id: string;
+  path: string;
+  version: number;
+  analysis_version: string | null;
+};
+
+export type AssetKind = "audio" | "video" | "image" | "font" | "render" | string;
+
+export type AssetRef = {
+  id: string;
+  kind: AssetKind;
+  role: string;
+  path: string;
+  sha256: string;
+  size_bytes: number;
+  mime: string | null;
+  drive_file_id: string | null;
+  duration_sec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  status: string;
+  meta: Record<string, unknown>;
+};
+
 export type ProjectManifest = {
   schema_version: number;
   project_id: string;
@@ -109,6 +148,9 @@ export type ProjectManifest = {
   updated_at: string;
   status: string;
   settings: ProjectSettings;
+  track?: TrackSummaryInfo | null;
+  analysis?: TrackAnalysisRef | null;
+  assets?: AssetRef[];
 };
 
 export type ProjectDetail = {
@@ -165,6 +207,180 @@ export type ProjectCreateInput = {
   settings?: { fps?: number; resolution?: [number, number]; default_style_id?: string | null };
 };
 
+// ---------------------------------------------------------------------- M2: assets, tracks, analysis, jobs
+export type AssetItem = {
+  id: string;
+  project_id: string;
+  kind: AssetKind;
+  role: string;
+  original_name: string;
+  path: string;
+  local_path: string;
+  sha256: string;
+  size_bytes: number;
+  mime: string | null;
+  duration_sec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  status: string;
+  meta: Record<string, unknown>;
+  drive_file_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type KeyInfo = {
+  note: string;
+  mode: "major" | "minor" | string;
+  confidence: number;
+};
+
+export type EnergyCurvePoint = {
+  t: number;
+  v: number;
+};
+
+export type EnergyInfo = {
+  mean: number;
+  curve: EnergyCurvePoint[];
+  peak: number;
+};
+
+export type SectionInfo = {
+  start: number;
+  end: number;
+  label: string;
+  confidence: number;
+};
+
+export type GenreInfo = {
+  label: string;
+  confidence: number;
+  alternatives: [string, number][];
+};
+
+export type MoodInfo = {
+  label: string;
+  confidence: number;
+  tags: string[];
+};
+
+export type VocalInfo = {
+  present: boolean;
+  density: number;
+};
+
+export type FeaturesInfo = {
+  spectral_centroid: number | null;
+  percussiveness: number | null;
+  brightness: number | null;
+};
+
+export type ModelsInfo = {
+  beat: string | null;
+  key: string | null;
+  section: string | null;
+  genre: string | null;
+  mood: string | null;
+  whisper: string | null;
+  alignment: string | null;
+};
+
+export type TrackAnalysis = {
+  schema_version: number;
+  track_id: string;
+  duration_sec: number;
+  bpm: number;
+  beat_times: number[];
+  downbeats: number[];
+  key: KeyInfo | null;
+  energy: EnergyInfo | null;
+  sections: SectionInfo[];
+  genre: GenreInfo | null;
+  mood: MoodInfo | null;
+  vocal: VocalInfo | null;
+  features: FeaturesInfo | null;
+  models: ModelsInfo;
+};
+
+export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled" | string;
+
+export type JobInfo = {
+  id: string;
+  type: string;
+  project_id: string;
+  status: JobStatus;
+  progress: number;
+  stage: string;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  cancel_requested: boolean;
+  payload: Record<string, unknown>;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type TrackItem = {
+  id: string;
+  project_id: string;
+  asset_id: string;
+  title: string;
+  artist: string;
+  category: string | null;
+  bpm: number | null;
+  key_note: string | null;
+  key_mode: string | null;
+  genre: string | null;
+  mood: string | null;
+  language: string | null;
+  duration_sec: number;
+  analysis_version: string | null;
+  analysis_revision: number;
+  analysis_path: string | null;
+  has_analysis: boolean;
+  active_job: JobInfo | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TrackDetail = TrackItem & {
+  analysis: TrackAnalysis | null;
+};
+
+export type TrackUpdateInput = {
+  title?: string;
+  artist?: string;
+  category?: string | null;
+  bpm?: number;
+  key_note?: string | null;
+  key_mode?: "major" | "minor" | null;
+  genre?: string | null;
+  mood?: string | null;
+  language?: string | null;
+};
+
+export type TrackAnalysisResponse = {
+  track: TrackDetail;
+  analysis: TrackAnalysis;
+  path: string;
+  version: number;
+  analysis_version: string | null;
+};
+
+export type UploadAssetResponse = {
+  asset: AssetItem;
+  deduped: boolean;
+  manifest: ProjectManifest;
+  sync: SyncOutcome | null;
+};
+
+export const TRACK_GENRES = ["trap", "hip-hop", "drill", "r&b", "pop", "rock", "electronic", "lo-fi"];
+export const TRACK_MOODS = ["dark", "energetic", "calm", "happy", "sad", "aggressive", "neutral"];
+export const KEY_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+export const JOB_TERMINAL_STATUSES = new Set(["done", "failed", "cancelled"]);
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -178,9 +394,10 @@ export class ApiError extends Error {
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
     Accept: "application/json",
-    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.body && !isFormData ? { "Content-Type": "application/json" } : {}),
     ...((options.headers as Record<string, string> | undefined) ?? {}),
   };
   let response: Response;
@@ -280,6 +497,194 @@ export function refreshDrive(): Promise<DriveRefresh> {
 
 export function loadStorage(): Promise<StorageOverview> {
   return getJson<StorageOverview>("/api/storage");
+}
+
+// ---------------------------------------------------------------------- M2 API calls
+export async function listAssets(projectId: string): Promise<AssetItem[]> {
+  const payload = await getJson<{ assets: AssetItem[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/assets`,
+  );
+  return payload.assets;
+}
+
+export function uploadAsset(projectId: string, file: File, options?: { kind?: string; role?: string }): Promise<UploadAssetResponse> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  if (options?.kind) form.append("kind", options.kind);
+  if (options?.role) form.append("role", options.role);
+  return request(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function deleteAsset(assetId: string): Promise<{ deleted: boolean; asset_id: string; sync: SyncOutcome | null }> {
+  return request(`/api/assets/${encodeURIComponent(assetId)}`, { method: "DELETE" });
+}
+
+export function assetStreamUrl(assetId: string): string {
+  return `/api/assets/${encodeURIComponent(assetId)}/stream`;
+}
+
+export async function listTracks(
+  projectId: string,
+): Promise<{ tracks: TrackItem[]; active_track_id: string | null }> {
+  return getJson(`/api/projects/${encodeURIComponent(projectId)}/tracks`);
+}
+
+export function createTrack(
+  projectId: string,
+  body: { asset_id: string; title?: string | null; artist?: string | null; category?: string | null },
+): Promise<{ track: TrackDetail; created: boolean; manifest: ProjectManifest; sync: SyncOutcome | null }> {
+  return request(`/api/projects/${encodeURIComponent(projectId)}/tracks`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getTrack(trackId: string): Promise<{ track: TrackDetail }> {
+  return getJson(`/api/tracks/${encodeURIComponent(trackId)}`);
+}
+
+export function getTrackAnalysis(trackId: string): Promise<TrackAnalysisResponse> {
+  return getJson(`/api/tracks/${encodeURIComponent(trackId)}/analysis`);
+}
+
+export function analyzeTrack(
+  trackId: string,
+  body: { classifier?: string | null; activate?: boolean } = {},
+): Promise<{ job: JobInfo; job_id: string }> {
+  return request(`/api/tracks/${encodeURIComponent(trackId)}/analyze`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateTrack(
+  trackId: string,
+  body: TrackUpdateInput,
+): Promise<{ track: TrackDetail; manifest: ProjectManifest; sync: SyncOutcome | null }> {
+  return request(`/api/tracks/${encodeURIComponent(trackId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function listProjectJobs(
+  projectId: string,
+  options?: { limit?: number; activeOnly?: boolean },
+): Promise<JobInfo[]> {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set("limit", String(options.limit));
+  if (options?.activeOnly) params.set("active_only", "true");
+  const query = params.toString();
+  const payload = await getJson<{ jobs: JobInfo[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/jobs${query ? `?${query}` : ""}`,
+  );
+  return payload.jobs;
+}
+
+export async function getJob(jobId: string): Promise<JobInfo> {
+  const payload = await getJson<{ job: JobInfo }>(`/api/jobs/${encodeURIComponent(jobId)}`);
+  return payload.job;
+}
+
+export async function cancelJob(jobId: string): Promise<JobInfo> {
+  const payload = await request<{ job: JobInfo }>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+  });
+  return payload.job;
+}
+
+/**
+ * Subscribe to a job's SSE progress stream (`GET /api/jobs/{id}/events`).
+ * Falls back to short polling if EventSource fails before a terminal event.
+ * Returns an unsubscribe function.
+ */
+export function watchJob(
+  jobId: string,
+  onUpdate: (job: JobInfo) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  let closed = false;
+  let source: EventSource | null = null;
+  let interval: number | null = null;
+
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    if (source) {
+      source.close();
+      source = null;
+    }
+    if (interval !== null) {
+      window.clearInterval(interval);
+      interval = null;
+    }
+  };
+
+  const handle = (job: JobInfo) => {
+    if (closed) return;
+    onUpdate(job);
+    if (JOB_TERMINAL_STATUSES.has(job.status)) {
+      stop();
+    }
+  };
+
+  const startPolling = () => {
+    if (closed || interval !== null) return;
+    interval = window.setInterval(() => {
+      void getJob(jobId)
+        .then(handle)
+        .catch((err) => {
+          if (!closed && onError) onError(err);
+        });
+    }, 600);
+  };
+
+  if (typeof EventSource !== "undefined") {
+    source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`);
+    source.onmessage = (event) => {
+      try {
+        handle(JSON.parse(event.data) as JobInfo);
+      } catch {
+        // ignore malformed heartbeat/frame
+      }
+    };
+    source.onerror = () => {
+      if (closed) return;
+      if (source) {
+        source.close();
+        source = null;
+      }
+      // Stream ended unexpectedly: make sure we still learn the final state.
+      void getJob(jobId)
+        .then(handle)
+        .catch(() => startPolling());
+    };
+  } else {
+    startPolling();
+  }
+
+  return () => {
+    closed = true;
+    if (source) {
+      source.close();
+      source = null;
+    }
+    if (interval !== null) {
+      window.clearInterval(interval);
+      interval = null;
+    }
+  };
+}
+
+export function formatDuration(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const total = Math.max(0, Math.round(value));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 export function formatBytes(value: number | null | undefined): string {

@@ -100,8 +100,44 @@
 - Лицензия позволяет личное и будущее коммерческое использование.
 - Confidence коррелирует с правильностью: при confidence < 0.5 UI предлагает ручную правку.
 
+### Статус в M2 (честно)
+
+Что уже сделано:
+- Воспроизводимый offline-харнесс `scripts/evaluate_genre_mood.py`: принимает JSON-манифест датасета
+  (`{"tracks": [{"path", "genre", "mood"}]}`), гоняет полный `TrackAnalyzer.analyze`, считает top-1 /
+  top-3 accuracy, macro-F1, precision/recall по меткам настроения, ECE (10 бинов) и латентность
+  (mean / p50 / p90), пишет JSON-отчёт (`--dataset`, `--classifier heuristic|clap`, `--output`,
+  `--max-tracks`, `--workspace`).
+- Два классификатора:
+  - `heuristic-v1` — встроенная офлайн-эвристика по BPM/перкуссивности/яркости/энергии; **временный
+    default** (`ACF_GENRE_CLASSIFIER=heuristic`), потому что работает без моделей и интернета;
+  - `clap` — адаптер `ClapClassifier` (zero-shot по промптам жанров/настроений) через `ZeroShotClassifier`;
+    тяжёлые зависимости (`laion-clap`, `torch`) вынесены в опциональный `requirements-ml.txt`,
+    импортируются лениво, при отсутствии зависимостей/весов анализатор откатывается на эвристику.
+- Synthetic smoke: `tests/fixtures/e2_smoke.json` (1 синтетический клик-трек, метка жанра «угадана»)
+  прогоняется в `tests/test_e2_harness.py`. На нём heuristic даёт genre top-1 0.0 / top-3 1.0 /
+  macro-F1 0.0, mood top-1 1.0. Это проверка работоспособности харнесса, **а не результат E2**.
+
+Чего не хватает для закрытия E2:
+- Нет размеченного внутреннего датасета 40–60 треков (баланс жанров, RU/EN вокал, ≥10 треков
+  пользователя, разметка двумя слушателями) — его нельзя синтезировать.
+- Веса CLAP (`laion-clap` + `torch`, скачивание чекпоинта) в CI/локальной среде M2 не установлены;
+  реальные метрики CLAP и специализированного permissive-классификатора не сняты.
+- Критерий приёмки «top-3 ≥ 0.75 на внутреннем датасете» пока **не подтверждён**.
+
+Как прогнать, когда появится датасет:
+```powershell
+# baseline-эвристика
+python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifier heuristic --output out/e2_heuristic.json
+# CLAP zero-shot (после pip install -r requirements-ml.txt и загрузки весов)
+python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifier clap --output out/e2_clap.json
+```
+Результаты и решение `A / B / A+B` вносятся сюда после прогона. До этого UI показывает confidence
+эвристики, предупреждает при confidence < 0.5 и разрешает ручную правку жанра/настроения.
+
 ### Решение
-Заполнить после эксперимента: `A / B / A+B`.  
+Предварительно (до завершения E2): `heuristic-v1` как offline fallback и временный default; выбор
+`A / B / A+B` — после прогона на реальном датасете.  
 В MVP в любом случае показываем confidence и разрешаем ручную правку.
 
 ---
@@ -207,7 +243,7 @@
 | Эксперимент | Статус | Решение | Дата |
 |---|---|---|---|
 | E1 Alignment | запланирован | — | — |
-| E2 Genre/mood | запланирован | — | — |
+| E2 Genre/mood | в работе (харнесс + heuristic baseline; реальный датасет и CLAP не прогнаны) | временно `heuristic-v1`, выбор A/B/A+B отложен | 2026-12-17 |
 | E3 Real-time preview | запланирован | — | — |
 | E4 Full Drive scope | запланирован | — | — |
 | E5 Free stack audit | запланирован | — | — |

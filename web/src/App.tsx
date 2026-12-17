@@ -20,10 +20,12 @@ import {
   type Meta,
   type ProjectCreateInput,
   type ProjectDetail,
+  type ProjectManifest,
   type ProjectSummary,
   type StorageOverview,
   type SyncOutcome,
 } from "./api";
+import { TrackPanel } from "./TrackPanel";
 
 const STATUS_LABEL: Record<string, string> = {
   ok: "OK",
@@ -192,12 +194,12 @@ function LoginPanel({
     <>
       <section className="hero">
         <div>
-          <div className="eyebrow">M1 · Auth + Drive + Projects</div>
+          <div className="eyebrow">M2 · Import + Analysis</div>
           <h1>Войдите, чтобы начать работу над промо-роликами</h1>
           <p className="hero-text">
-            Проекты хранятся локально в рабочей папке и синхронизируются с Google Drive:
-            переносимый <code>project.json</code>, папка проекта и все материалы остаются под вашим
-            контролем. Без Google доступен локальный режим — всё работает офлайн.
+            Загружайте треки, анализируйте BPM, тональность, энергию, секции, жанр и настроение
+            офлайн, правьте параметры вручную. Проекты хранятся локально и синхронизируются с Google
+            Drive: переносимый <code>project.json</code> и материалы остаются под вашим контролем.
           </p>
         </div>
         <div className="hero-card">
@@ -364,6 +366,8 @@ function ProjectDetailModal({
   onSync,
   onRefresh,
   onRename,
+  onManifest,
+  onChanged,
 }: {
   detail: ProjectDetail | null;
   loading: boolean;
@@ -373,6 +377,8 @@ function ProjectDetailModal({
   onSync: () => void;
   onRefresh: () => void;
   onRename: (name: string) => Promise<void>;
+  onManifest: (manifest: ProjectManifest) => void;
+  onChanged: () => void;
 }) {
   const [name, setName] = useState(detail?.manifest.name ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -464,6 +470,14 @@ function ProjectDetailModal({
             </button>
           </form>
           {renameError && <div className="alert alert-error">{renameError}</div>}
+
+          <TrackPanel
+            key={project.id}
+            projectId={project.id}
+            manifest={manifest}
+            onManifest={onManifest}
+            onChanged={onChanged}
+          />
 
           <div className="detail-columns">
             <div>
@@ -742,6 +756,19 @@ function App() {
     await openProject(selectedId, true);
   };
 
+  const handleManifest = useCallback((manifest: ProjectManifest) => {
+    setDetail((prev) =>
+      prev && prev.project.id === manifest.project_id ? { ...prev, manifest } : prev,
+    );
+  }, []);
+
+  const handleProjectChanged = useCallback(() => {
+    if (!selectedId) return;
+    void reloadAfterChange()
+      .then(() => openProject(selectedId, true))
+      .catch((err) => setNotice({ kind: "error", text: errorText(err) }));
+  }, [selectedId, reloadAfterChange, openProject]);
+
   const backendOk = health?.status === "ok";
   const authenticated = me?.authenticated === true;
   const driveConnected = me?.drive.connected === true;
@@ -870,13 +897,14 @@ function App() {
 
             <section className="hero hero-compact">
               <div>
-                <div className="eyebrow">M1 · Auth + Drive + Projects</div>
+                <div className="eyebrow">M2 · Import + Analysis</div>
                 <h1>Проекты</h1>
                 <p className="hero-text">
                   Каждый проект — это папка с переносимым <code>project.json</code> и материалами.
-                  Локальная копия — источник истины, Google Drive — синхронизация и переносимость
-                  между устройствами. Файлы, добавленные в папку вручную, подхватываются при
-                  синхронизации.
+                  Откройте проект, чтобы загрузить аудио, запустить офлайн-анализ трека (BPM, доли,
+                  тональность, энергия, секции, жанр, настроение, вокал) и сохранить результат в{" "}
+                  <code>track_analysis.json</code>. Локальная копия — источник истины, Google Drive —
+                  синхронизация между устройствами.
                 </p>
               </div>
               <div className="hero-card">
@@ -1088,6 +1116,8 @@ function App() {
           onSync={() => void handleSync(selectedId)}
           onRefresh={() => void openProject(selectedId, true)}
           onRename={handleRename}
+          onManifest={handleManifest}
+          onChanged={handleProjectChanged}
         />
       )}
 

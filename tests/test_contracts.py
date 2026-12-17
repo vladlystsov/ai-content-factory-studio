@@ -34,6 +34,7 @@ from app.contracts import (
     SubtitleEvent,
     Subtitles,
     TrackAnalysis,
+    TrackAnalysisRef,
     TrackSummary,
     VideoSegment,
     VideoTrack,
@@ -112,6 +113,34 @@ def test_project_manifest_rejects_duplicate_assets() -> None:
         ProjectManifest.model_validate(
             {**manifest.model_dump(mode="json"), "assets": [manifest.assets[0].model_dump(mode="json"), duplicate.model_dump(mode="json")]}
         )
+
+
+def test_project_manifest_track_analysis_ref() -> None:
+    manifest = make_project_manifest()
+    data = manifest.model_dump(mode="json")
+    data["analysis"] = {
+        "track_id": "t1",
+        "path": "tracks/t1/track_analysis.json",
+        "version": 2,
+        "analysis_version": "builtin-1+heuristic-v1",
+    }
+
+    restored = ProjectManifest.model_validate(data)
+
+    assert restored.analysis == TrackAnalysisRef(
+        track_id="t1",
+        path="tracks/t1/track_analysis.json",
+        version=2,
+        analysis_version="builtin-1+heuristic-v1",
+    )
+    assert restored.analysis is not None
+
+    data["analysis"]["path"] = "../outside.json"
+    with pytest.raises(ValidationError):
+        ProjectManifest.model_validate(data)
+
+    with pytest.raises(ValidationError):
+        TrackAnalysisRef(track_id="t1", path="tracks/t1/track_analysis.json", version=0)
 
 
 def test_track_analysis_validation() -> None:
