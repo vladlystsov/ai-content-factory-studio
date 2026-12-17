@@ -29,6 +29,8 @@ _real_test_lyrics/
 /*.flac
 /*.m4a
 /*.txt
+!/requirements.txt
+!/requirements-dev.txt
 
 # OS
 Thumbs.db
