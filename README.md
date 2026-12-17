@@ -18,6 +18,7 @@
 - [Evaluations](docs/EVALUATIONS.md) — эксперименты: alignment, жанр, real-time preview, Drive, бесплатность стека.
 - [Roadmap](docs/ROADMAP.md) — этапы, оценки, зависимости.
 - [Editor UI Contract](docs/EDITOR_UI_CONTRACT.md) — границы UI-трека редактора, API, mock-стратегия, фазы.
+- [Editor AI Prompt](docs/EDITOR_AI_PROMPT.md) — готовый промпт для нейросети-соавтора редактора.
 - [Contributing](CONTRIBUTING.md) — роли, ветки, PR-процесс, правила кода и безопасности.
 - [Decisions](docs/DECISIONS.md) — принятые решения (ADR) и открытые вопросы.
 - [AI Handoff Prompt](docs/AI_HANDOFF_PROMPT.md) — готовый промпт для передачи проекта другой нейросети.

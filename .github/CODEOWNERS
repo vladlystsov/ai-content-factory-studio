@@ -1,5 +1,5 @@
-# Owners by path. Branch protection/review enforcement requires GitHub Pro for private
-# repositories; until then this file documents ownership and auto-requests reviewers.
+# Owners by path. Auto-requests reviewers for matching paths; branch protection on main
+# requires PRs and green CI checks (Backend (Windows), Frontend (Windows)).
 
 # Default owner (backend, contracts, shared frontend, docs, CI)
 * @vladlystsov

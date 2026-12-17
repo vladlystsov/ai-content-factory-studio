@@ -62,11 +62,10 @@ git push --force-with-lease
 6. Заголовок PR — в стиле Conventional Commits: `feat(editor): LRC studio waveform`,
    `fix(api): ...`, `docs: ...`.
 
-> **Ограничение GitHub-плана:** репозиторий приватный на GitHub Free, поэтому включить
-> branch protection / rulesets (обязательные проверки и ревью) технически нельзя — API
-> возвращает `403 Upgrade to GitHub Pro`. Поэтому дисциплина поддерживается правилами выше:
-> только PR, только зелёный CI, merge делает владелец. При переходе на GitHub Pro стоит включить
-> protection для `main`: require PR + checks `Backend (Windows)` и `Frontend (Windows)`.
+> **Защита `main`:** репозиторий публичный, поэтому на GitHub Free доступна классическая branch
+> protection для `main`: обязательный PR, обязательные проверки `Backend (Windows)` и
+> `Frontend (Windows)`, линейная история, запрет force-push и удаления ветки. Ревью владельца и
+> squash-merge остаются обязательными по процессу (правила выше).
 
 В настройках репозитория уже включены: squash-only merge, автоудаление head-ветки после merge,
 кнопка «Update branch». Метки для PR/issue: `area:editor`, `area:backend`, `area:docs`,
