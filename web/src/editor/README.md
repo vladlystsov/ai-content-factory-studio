@@ -55,10 +55,9 @@ seek/play и loop строки, правку текста, сдвиг ±10 мс 
 строки, `Ctrl+S`, проверку флагов, импорт `.lrc/.srt/.txt` и экспорт `.lrc/.srt/.ass`
 (включая enhanced LRC).
 
-Чего **пока нет**: эндпоинтов генерации LRC (Whisper/alignment, `/generate` возвращает 501),
-рендера и QA. Для них держите mock-данные и адаптер внутри `web/src/editor/`
-(например, `mock/` и `adapter/`), а в UI показывайте пометку «Демо-данные», чтобы моки не
-уехали в прод.
+Чего **пока нет**: эндпоинтов генерации LRC (Whisper/alignment, `/generate` возвращает 501).
+Для них держите mock-данные и адаптер внутри `web/src/editor/` (например, `mock/` и
+`adapter/`), а в UI показывайте пометку «Демо-данные», чтобы моки не уехали в прод.
 
 ## M4: Footage + Style + EDL (API уже есть)
 
@@ -77,6 +76,32 @@ seek/play и loop строки, правку текста, сдвиг ±10 мс 
 бейдж «Демо-данные». Папка адаптера называется `adapter/`, а не `data/`, потому что
 `data/` в корневом `.gitignore` зарезервирована под локальный датасет.
 
+## M5: Render + QA + Promo + Export (API уже есть)
+
+В инспекторе добавлены вкладки **Render**, **QA** и **Promo**:
+
+- **Render** — очередь `render_video` джобов проекта (`GET /api/projects/{id}/jobs`), запуск
+  рендера (`POST /api/tracks/{id}/render`: 1–5 вариантов, seed, `QA_STRICT`) и `Ctrl+Enter`.
+  Активные джобы отслеживаются через `watchJob` (SSE + polling), отображаются прогресс и
+  стадия; джобу можно отменить (`POST /api/jobs/{id}/cancel`). После завершения видны
+  варианты с QA-статусом и score, а `manifest` из результата передаётся в `onManifest`.
+- **QA** — отчёт выбранного варианта (`GET /api/renders/{job}/qa`): статус и score, счётчики
+  pass/warn/fail, превью mp4, контактный лист (`GET /api/renders/{job}/contact-sheet`),
+  метрики `RenderManifest`, карточки проверок с `metric`/`expected`/`threshold`/`message`,
+  кнопки перехода к исправлению (Lyrics/Style/Footage) и блок **Экспорт**: скачивание ZIP
+  (`GET /api/renders/{job}/export`), Google Drive (`POST .../export/drive`) и Telegram
+  (`POST .../export/telegram`). Галочка `QA_STRICT` блокирует экспорт при QA-статусе `fail`
+  и на клиенте, и на бэкенде (в запрос передаётся `strict`).
+- **Promo** — промо-план трека (`GET /api/tracks/{id}/promo`) и генерация
+  (`POST /api/tracks/{id}/promo/generate`, площадки Reels/Shorts/TikTok): хук, подпись,
+  идея съёмки, стратегия, `moment_analysis` и валидация `schema/rules/critic`; тексты можно
+  копировать в буфер обмена. План сохраняется в `tracks/{id}/promo_plan.json` и попадает в
+  ZIP-экспорт рендера.
+
+В mock-режиме (`VITE_EDITOR_MOCK=1`) очередь, QA-отчёты (включая SVG-контактный лист) и
+промо-план генерируются локально, сетевые запросы не отправляются, ZIP/Drive/Telegram
+имитируются уведомлением. `QA_STRICT` и статусы джобов доступны и в демо-режиме.
+
 ## Карта файлов
 
 ```text
@@ -87,9 +112,13 @@ web/src/editor/
   MediaBin.tsx          # медиа-бин: аудио, видео-пул, анализ, флаги, шрифты
   StoryboardPanel.tsx   # storyboard/EDL: авто-план, перегенерация, сцены
   StylePanel.tsx        # Style & Fonts: пресеты, шрифты, редактор стиля
-  editorApi.ts          # M4 API-клиент: footage, EDL, preview, fonts, presets
+  RenderPanel.tsx       # M5 Render Queue: запуск, варианты, прогресс, отмена, QA_STRICT
+  QaPanel.tsx           # M5 QA-отчёт, контактный лист, метрики проверок, экспорт
+  PromoPanel.tsx        # M5 промо-план: генерация, валидация, копирование
+  useRenderQueue.ts     # M5 хук очереди рендера: jobs, watchJob, отчёт QA, запуск/отмена
+  editorApi.ts          # M4-M5 API-клиент: footage, EDL, preview, fonts, presets, render, QA, promo, export
   adapter/              # EditorDataSource: live-адаптер и выбор mock/live
-  mock/editorMock.ts    # демо-данные для mock-режима
+  mock/editorMock.ts    # демо-данные для mock-режима (включая рендер, QA, промо)
   editor.css            # стили редактора (.editor-*)
   README.md             # эта памятка
 ```

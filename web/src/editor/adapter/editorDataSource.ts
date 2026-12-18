@@ -1,13 +1,27 @@
-import { uploadAsset, type JobInfo, type ProjectManifest, type SyncOutcome } from "../../api";
+import {
+  ApiError,
+  cancelJob,
+  listProjectJobs,
+  uploadAsset,
+  type JobInfo,
+  type ProjectManifest,
+  type SyncOutcome,
+} from "../../api";
 import * as api from "../editorApi";
 import type {
   EditDecisionList,
   EdlBundle,
+  ExportDriveResponse,
+  ExportTelegramResponse,
   FontItem,
   FootageItem,
   FootagePatch,
   FootagePlanRequest,
   PreviewData,
+  PromoBundle,
+  PromoPlan,
+  RenderReportResponse,
+  RenderRequest,
   StylePreset,
   StylePresetCreate,
 } from "../editorApi";
@@ -43,6 +57,25 @@ export type EditorDataSource = {
   uploadFont(file: File): Promise<FontItem>;
   listPresets(): Promise<StylePreset[]>;
   createPreset(payload: StylePresetCreate): Promise<StylePreset>;
+  listRenderJobs(projectId: string): Promise<JobInfo[]>;
+  startRender(trackId: string, request?: RenderRequest): Promise<JobInfo>;
+  cancelJob(jobId: string): Promise<JobInfo>;
+  getRenderQa(jobId: string, variant: number): Promise<RenderReportResponse>;
+  renderFileUrl(jobId: string, variant: number): string;
+  contactSheetUrl(jobId: string, variant: number): string;
+  exportRenderZipUrl(jobId: string, variant: number, strict?: boolean): string | null;
+  exportRenderDrive(
+    jobId: string,
+    variant: number,
+    strict?: boolean,
+  ): Promise<ExportDriveResponse>;
+  exportRenderTelegram(
+    jobId: string,
+    variant: number,
+    options?: { strict?: boolean; chatId?: string | null },
+  ): Promise<ExportTelegramResponse>;
+  getPromo(trackId: string): Promise<PromoPlan | null>;
+  generatePromo(trackId: string, platform?: string): Promise<PromoBundle>;
 };
 
 const liveEditorDataSource: EditorDataSource = {
@@ -83,6 +116,30 @@ const liveEditorDataSource: EditorDataSource = {
   uploadFont: async (file) => (await api.uploadFont(file)).font,
   listPresets: async () => (await api.listPresets()).presets,
   createPreset: async (payload) => (await api.createPreset(payload)).preset,
+  listRenderJobs: async (projectId) => {
+    const jobs = await listProjectJobs(projectId, { limit: 50 });
+    return jobs.filter((job) => job.type === "render_video");
+  },
+  startRender: (trackId, request) => api.startRender(trackId, request ?? {}),
+  cancelJob: (jobId) => cancelJob(jobId),
+  getRenderQa: (jobId, variant) => api.getRenderQa(jobId, variant),
+  renderFileUrl: (jobId, variant) => api.renderFileUrl(jobId, variant),
+  contactSheetUrl: (jobId, variant) => api.renderContactSheetUrl(jobId, variant),
+  exportRenderZipUrl: (jobId, variant, strict) =>
+    api.renderExportUrl(jobId, variant, strict),
+  exportRenderDrive: (jobId, variant, strict) =>
+    api.exportRenderDrive(jobId, variant, strict),
+  exportRenderTelegram: (jobId, variant, options) =>
+    api.exportRenderTelegram(jobId, variant, options),
+  getPromo: async (trackId) => {
+    try {
+      return (await api.getPromo(trackId)).promo;
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "promo_not_found") return null;
+      throw err;
+    }
+  },
+  generatePromo: (trackId, platform) => api.generatePromo(trackId, platform),
 };
 
 export function getEditorDataSource(): EditorDataSource {
