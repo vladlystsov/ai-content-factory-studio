@@ -51,6 +51,11 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+def _positive_int(value: Any) -> int | None:
+    parsed = _to_int(value)
+    return parsed if parsed is not None and parsed > 0 else None
+
+
 def _parse_fps(value: Any) -> float | None:
     if value is None:
         return None
@@ -97,8 +102,8 @@ def parse_ffprobe_json(payload: dict[str, Any]) -> MediaProbe:
 
     return MediaProbe(
         duration_sec=round(duration, 6) if duration is not None and duration >= 0 else None,
-        width=_to_int(video_stream.get("width")) if video_stream else None,
-        height=_to_int(video_stream.get("height")) if video_stream else None,
+        width=_positive_int(video_stream.get("width")) if video_stream else None,
+        height=_positive_int(video_stream.get("height")) if video_stream else None,
         fps=fps,
         sample_rate=_to_int(audio_stream.get("sample_rate")) if audio_stream else None,
         channels=_to_int(audio_stream.get("channels")) if audio_stream else None,
@@ -161,8 +166,15 @@ def probe_media(
                 check=False,
             )
             if completed.returncode == 0 and completed.stdout.strip():
-                return parse_ffprobe_json(json.loads(completed.stdout))
-            warnings.append("ffprobe завершился с ошибкой")
+                parsed = parse_ffprobe_json(json.loads(completed.stdout))
+                # Newer ffprobe versions may return rc=0 with a 0x0 video stream for
+                # corrupt images; treat that as a probe failure instead of an asset.
+                if kind == "image" and parsed.width is None:
+                    warnings.append("ffprobe завершился с ошибкой")
+                else:
+                    return parsed
+            else:
+                warnings.append("ffprobe завершился с ошибкой")
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
             warnings.append(f"ffprobe недоступен: {exc}")
     else:

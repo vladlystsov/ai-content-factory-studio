@@ -139,6 +139,48 @@ def test_dataset_manifest_errors(tmp_path: Path) -> None:
     assert code == 2
 
 
+def test_dataset_manifest_normalizes_and_validates_taxonomy(tmp_path: Path) -> None:
+    harness: Any = _load_harness()
+    manifest = tmp_path / "aliases.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "tracks": [
+                    {
+                        "path": str(FIXTURES / "clicks.wav"),
+                        "genre": "necro",
+                        "mood": "melancholic",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    dataset = harness.load_dataset(manifest)
+    track = dataset["tracks"][0]
+    assert track["genre"] == "trap"
+    assert track["mood"] == "sad"
+    assert track["raw_genre"] == "necro"
+    assert track["raw_mood"] == "melancholic"
+
+    unknown_mood = tmp_path / "unknown_mood.json"
+    unknown_mood.write_text(
+        json.dumps({"tracks": [{"path": str(FIXTURES / "clicks.wav"), "genre": "trap", "mood": "confused"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unknown mood"):
+        harness.load_dataset(unknown_mood)
+
+    unknown_genre = tmp_path / "unknown_genre.json"
+    unknown_genre.write_text(
+        json.dumps({"tracks": [{"path": str(FIXTURES / "clicks.wav"), "genre": "polka", "mood": "dark"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unknown genre"):
+        harness.load_dataset(unknown_genre)
+
+
 def test_metric_helpers() -> None:
     harness: Any = _load_harness()
 

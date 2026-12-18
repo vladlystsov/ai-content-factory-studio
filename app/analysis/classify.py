@@ -12,6 +12,70 @@ from app.contracts.track import GenreInfo, MoodInfo
 GENRE_LABELS = ["trap", "hip-hop", "drill", "r&b", "pop", "rock", "electronic", "lo-fi"]
 MOOD_LABELS = ["dark", "energetic", "calm", "happy", "sad", "aggressive", "neutral"]
 
+# Canonical alias maps shared by the classifier, E2 harness and dataset labeler
+# (keep MOOD_ALIASES/GENRE_ALIASES in sync with tools/dataset_labeler.js).
+GENRE_ALIASES: dict[str, str] = {
+    "necro": "trap",
+    "witch house": "electronic",
+    "witch-house": "electronic",
+    "witchhouse": "electronic",
+    "hip hop": "hip-hop",
+    "hiphop": "hip-hop",
+    "rnb": "r&b",
+    "r'n'b": "r&b",
+    "lofi": "lo-fi",
+    "lo fi": "lo-fi",
+}
+MOOD_ALIASES: dict[str, str] = {
+    "melancholic": "sad",
+    "melancholy": "sad",
+    "dreamy": "calm",
+    "atmospheric": "calm",
+    "ambient": "calm",
+    "chill": "calm",
+    "chilled": "calm",
+    "melodic": "calm",
+    "romantic": "calm",
+    "epic": "energetic",
+    "uplifting": "happy",
+    "cheerful": "happy",
+    "bright": "happy",
+    "hard": "aggressive",
+    "hard-hitting": "aggressive",
+    "angry": "aggressive",
+    "intense": "aggressive",
+    "moody": "dark",
+    "tense": "dark",
+}
+
+
+def _normalize_taxonomy_key(value: str) -> str:
+    return " ".join(str(value or "").strip().lower().replace("_", " ").split())
+
+
+def normalize_genre(value: str) -> str:
+    """Map a raw genre label to the canonical GENRE_LABELS taxonomy."""
+    key = _normalize_taxonomy_key(value)
+    key = GENRE_ALIASES.get(key, key)
+    if key not in GENRE_LABELS:
+        raise ValueError(
+            f"unknown genre label {value!r}; expected one of {GENRE_LABELS} "
+            f"(aliases: {sorted(GENRE_ALIASES)})"
+        )
+    return key
+
+
+def normalize_mood(value: str) -> str:
+    """Map a raw mood label to the canonical MOOD_LABELS taxonomy."""
+    key = _normalize_taxonomy_key(value)
+    key = MOOD_ALIASES.get(key, key)
+    if key not in MOOD_LABELS:
+        raise ValueError(
+            f"unknown mood label {value!r}; expected one of {MOOD_LABELS} "
+            f"(aliases: {sorted(MOOD_ALIASES)})"
+        )
+    return key
+
 GENRE_PROMPTS: dict[str, str] = {
     "trap": "a trap hip hop song with 808 bass, hi-hat rolls and dark atmosphere",
     "hip-hop": "a classic hip hop beat with boom bap drums and sampled soul",

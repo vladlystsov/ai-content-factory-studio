@@ -7,25 +7,20 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.analysis.classify import GENRE_ALIASES, GENRE_LABELS, MOOD_ALIASES, MOOD_LABELS  # noqa: E402
+
 REPORT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "evaluations" / "e2" / "e2_heuristic_full.json"
-DATASET_JSON = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"G:\Games\generic\data\dataset_ready\dataset.json")
+DATASET_JSON = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "data" / "dataset_ready" / "dataset.json"
 
-MODEL_GENRES = ["trap", "hip-hop", "drill", "r&b", "pop", "rock", "electronic", "lo-fi"]
-MODEL_MOODS = ["dark", "energetic", "calm", "happy", "sad", "aggressive", "neutral"]
+MODEL_GENRES = GENRE_LABELS
+MODEL_MOODS = MOOD_LABELS
 
-# Hypothetical semantic mapping for labels outside the model taxonomy (sensitivity check only).
-GENRE_SEMANTIC = {"necro": "trap", "witch house": "electronic"}
-MOOD_SEMANTIC = {
-    "melancholic": "sad",
-    "dreamy": "calm",
-    "atmospheric": "calm",
-    "chill": "calm",
-    "melodic": "calm",
-    "romantic": "calm",
-    "epic": "energetic",
-    "hard": "aggressive",
-    "uplifting": "happy",
-}
+# Sensitivity check: map legacy labels to canonical taxonomy (same map as the harness).
+GENRE_SEMANTIC = GENRE_ALIASES
+MOOD_SEMANTIC = MOOD_ALIASES
 
 
 def per_label(truths, preds):

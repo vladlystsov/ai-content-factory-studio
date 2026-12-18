@@ -358,8 +358,9 @@ async function fillFormFromRecord(record, entry) {
   trackArtistInput.value = record.artist || entry.artist || "";
 
   const genre = record.e2?.genre || entry.genre || "";
-  if (GENRES.includes(genre)) {
-    genreSelect.value = genre;
+  const canonicalGenre = normalizeGenre(genre);
+  if (canonicalGenre) {
+    genreSelect.value = canonicalGenre;
     genreCustomInput.value = "";
     genreCustomInput.hidden = true;
   } else if (genre) {
@@ -372,11 +373,13 @@ async function fillFormFromRecord(record, entry) {
     genreCustomInput.hidden = true;
   }
 
-  const moodList = record.e2?.moods || entry.moods || [];
-  const primary = record.e2?.mood || entry.mood || "";
-  const moods = new Set([...moodList, primary].map(normalizeTag).filter(Boolean));
+  const rawMoodList = record.e2?.moods || entry.moods || [];
+  const rawPrimary = record.e2?.mood || entry.mood || "";
+  const moods = new Set(
+    [...rawMoodList, rawPrimary].map(normalizeMood).filter(Boolean)
+  );
   state.moods = moods;
-  state.primaryMood = normalizeTag(primary) || [...moods][0] || "";
+  state.primaryMood = normalizeMood(rawPrimary) || [...moods][0] || "";
   renderMoodChips();
   renderPrimaryOptions();
 

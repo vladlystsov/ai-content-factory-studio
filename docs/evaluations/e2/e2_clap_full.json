@@ -20,172 +20,102 @@
       "macro_f1": 0.2296,
       "macro_precision": 0.3446,
       "macro_recall": 0.2321,
-      "ece": 0.1865,
+      "ece": 0.186513,
       "per_label": {
         "electronic": {
           "precision": 0.3333,
           "recall": 0.0769,
           "f1": 0.125,
-          "support": 13,
-          "predicted": 3
+          "support": 13
         },
         "hip-hop": {
           "precision": 0.0625,
           "recall": 0.3333,
           "f1": 0.1053,
-          "support": 6,
-          "predicted": 32
+          "support": 6
         },
         "lo-fi": {
           "precision": 0.0,
           "recall": 0.0,
           "f1": 0.0,
-          "support": 1,
-          "predicted": 2
+          "support": 1
         },
         "pop": {
           "precision": 0.1667,
           "recall": 0.2,
           "f1": 0.1818,
-          "support": 5,
-          "predicted": 6
+          "support": 5
         },
         "r&b": {
           "precision": 0.25,
           "recall": 0.4,
           "f1": 0.3077,
-          "support": 5,
-          "predicted": 8
+          "support": 5
         },
         "rock": {
           "precision": 1.0,
           "recall": 0.4,
           "f1": 0.5714,
-          "support": 5,
-          "predicted": 2
+          "support": 5
         },
         "trap": {
           "precision": 0.6,
           "recall": 0.2143,
           "f1": 0.3158,
-          "support": 28,
-          "predicted": 10
+          "support": 28
         }
       }
     },
     "mood": {
       "count": 63,
-      "top1_accuracy": 0.0476,
-      "top3_accuracy": 0.0476,
-      "macro_f1": 0.0267,
-      "macro_precision": 0.0486,
-      "macro_recall": 0.0294,
-      "ece": 0.4164,
+      "top1_accuracy": 0.1429,
+      "top3_accuracy": 0.1429,
+      "macro_f1": 0.1087,
+      "macro_precision": 0.1807,
+      "macro_recall": 0.0933,
+      "ece": 0.332946,
       "per_label": {
         "aggressive": {
           "precision": 0.1667,
-          "recall": 0.25,
-          "f1": 0.2,
-          "support": 4,
-          "predicted": 6
-        },
-        "atmospheric": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 2,
-          "predicted": 0
+          "recall": 0.2,
+          "f1": 0.1818,
+          "support": 5
         },
         "calm": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 6,
-          "predicted": 7
-        },
-        "chill": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 1,
-          "predicted": 0
+          "precision": 0.2857,
+          "recall": 0.1667,
+          "f1": 0.2105,
+          "support": 12
         },
         "dark": {
           "precision": 0.0,
           "recall": 0.0,
           "f1": 0.0,
-          "support": 6,
-          "predicted": 8
-        },
-        "dreamy": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 1,
-          "predicted": 0
+          "support": 6
         },
         "energetic": {
           "precision": 0.5,
-          "recall": 0.0667,
-          "f1": 0.1176,
-          "support": 15,
-          "predicted": 2
-        },
-        "epic": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 2,
-          "predicted": 0
+          "recall": 0.0588,
+          "f1": 0.1053,
+          "support": 17
         },
         "happy": {
           "precision": 0.0,
           "recall": 0.0,
           "f1": 0.0,
-          "support": 0,
-          "predicted": 24
-        },
-        "hard": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 1,
-          "predicted": 0
-        },
-        "melancholic": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 14,
-          "predicted": 0
-        },
-        "melodic": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 1,
-          "predicted": 0
+          "support": 0
         },
         "neutral": {
           "precision": 0.0,
           "recall": 0.0,
           "f1": 0.0,
-          "support": 1,
-          "predicted": 0
-        },
-        "romantic": {
-          "precision": 0.0,
-          "recall": 0.0,
-          "f1": 0.0,
-          "support": 1,
-          "predicted": 0
+          "support": 1
         },
         "sad": {
-          "precision": 0.0625,
-          "recall": 0.125,
-          "f1": 0.0833,
-          "support": 8,
-          "predicted": 16
+          "precision": 0.3125,
+          "recall": 0.2273,
+          "f1": 0.2632,
+          "support": 22
         }
       }
     },
@@ -265,7 +195,7 @@
       "path": "audio/t-0802c980.mp3",
       "truth": {
         "genre": "electronic",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "trap",
@@ -280,7 +210,7 @@
       },
       "correct_top1_genre": false,
       "correct_top3_genre": false,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 16138.08,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -297,7 +227,7 @@
       "path": "audio/t-1261a5d2.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -312,7 +242,7 @@
       },
       "correct_top1_genre": false,
       "correct_top3_genre": true,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 14614.27,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -361,7 +291,7 @@
       "path": "audio/t-25556295.mp3",
       "truth": {
         "genre": "rock",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "pop",
@@ -521,7 +451,7 @@
       "path": "audio/t-2df667a1.mp3",
       "truth": {
         "genre": "electronic",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "electronic",
@@ -585,7 +515,7 @@
       "path": "audio/t-35aa5377.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "epic"
+        "mood": "energetic"
       },
       "prediction": {
         "genre": "trap",
@@ -617,7 +547,7 @@
       "path": "audio/t-366c7b74.mp3",
       "truth": {
         "genre": "hip-hop",
-        "mood": "romantic"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "electronic",
@@ -649,7 +579,7 @@
       "path": "audio/t-423a12ed.mp3",
       "truth": {
         "genre": "pop",
-        "mood": "melodic"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -873,7 +803,7 @@
       "path": "audio/t-5cec74d3.mp3",
       "truth": {
         "genre": "rock",
-        "mood": "epic"
+        "mood": "energetic"
       },
       "prediction": {
         "genre": "rock",
@@ -1193,7 +1123,7 @@
       "path": "audio/t-883e58e7.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "trap",
@@ -1208,7 +1138,7 @@
       },
       "correct_top1_genre": true,
       "correct_top3_genre": true,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 16515.71,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -1225,7 +1155,7 @@
       "path": "audio/t-8a45fdc7.mp3",
       "truth": {
         "genre": "hip-hop",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -1321,7 +1251,7 @@
       "path": "audio/t-9969fc8f.mp3",
       "truth": {
         "genre": "r&b",
-        "mood": "dreamy"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "r&b",
@@ -1336,7 +1266,7 @@
       },
       "correct_top1_genre": true,
       "correct_top3_genre": true,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 19296.24,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -1385,7 +1315,7 @@
       "path": "audio/t-a22936d5.mp3",
       "truth": {
         "genre": "pop",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -1417,7 +1347,7 @@
       "path": "audio/t-a8466265.mp3",
       "truth": {
         "genre": "lo-fi",
-        "mood": "atmospheric"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "r&b",
@@ -1432,7 +1362,7 @@
       },
       "correct_top1_genre": false,
       "correct_top3_genre": false,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 18488.77,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -1481,7 +1411,7 @@
       "path": "audio/t-add4ae8d.mp3",
       "truth": {
         "genre": "r&b",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "r&b",
@@ -1577,7 +1507,7 @@
       "path": "audio/t-b141a2ec.mp3",
       "truth": {
         "genre": "electronic",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -1641,7 +1571,7 @@
       "path": "audio/t-b7f3d23e.mp3",
       "truth": {
         "genre": "pop",
-        "mood": "hard"
+        "mood": "aggressive"
       },
       "prediction": {
         "genre": "pop",
@@ -1737,7 +1667,7 @@
       "path": "audio/t-ca8f4b57.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -1801,7 +1731,7 @@
       "path": "audio/t-cf5b3981.mp3",
       "truth": {
         "genre": "pop",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "r&b",
@@ -1816,7 +1746,7 @@
       },
       "correct_top1_genre": false,
       "correct_top3_genre": false,
-      "correct_mood": false,
+      "correct_mood": true,
       "latency_ms": 17595.78,
       "models": {
         "beat": "builtin-beats-v1 (builtin-1)",
@@ -1833,7 +1763,7 @@
       "path": "audio/t-d13fa5e8.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "lo-fi",
@@ -1897,7 +1827,7 @@
       "path": "audio/t-dc6c6725.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "r&b",
@@ -2025,7 +1955,7 @@
       "path": "audio/t-e2d498ed.m4a",
       "truth": {
         "genre": "pop",
-        "mood": "atmospheric"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -2057,7 +1987,7 @@
       "path": "audio/t-e3bef146.mp3",
       "truth": {
         "genre": "r&b",
-        "mood": "chill"
+        "mood": "calm"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -2121,7 +2051,7 @@
       "path": "audio/t-ebc761a8.mp3",
       "truth": {
         "genre": "trap",
-        "mood": "melancholic"
+        "mood": "sad"
       },
       "prediction": {
         "genre": "hip-hop",
@@ -2213,5 +2143,6 @@
       }
     }
   ],
-  "notes": "Truth labels remapped post-run for necro->trap, witch house->electronic (5 tracks); predictions unchanged."
+  "notes": "Predictions from the 2026-12-18 CLAP run (laion-clap 630k-audioset-best, CPU) rescored with canonical GENRE_LABELS/MOOD_LABELS taxonomy (mood aliases mapped: melancholic->sad, dreamy/atmospheric/chill/melodic/romantic->calm, epic->energetic, hard->aggressive); classifier prompts/model unchanged, predictions untouched.",
+  "rescored_at": "2026-12-18T05:27:44Z"
 }
