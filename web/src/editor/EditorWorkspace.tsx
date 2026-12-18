@@ -11,8 +11,12 @@ import {
 } from "./editorApi";
 import { LrcStudio } from "./LrcStudio";
 import { MediaBin } from "./MediaBin";
+import { PromoPanel } from "./PromoPanel";
+import { QaPanel } from "./QaPanel";
+import { RenderPanel } from "./RenderPanel";
 import { StoryboardPanel } from "./StoryboardPanel";
 import { StylePanel } from "./StylePanel";
+import { useRenderQueue } from "./useRenderQueue";
 import "./editor.css";
 
 /**
@@ -30,7 +34,7 @@ export type EditorWorkspaceProps = {
   onChanged?: () => void;
 };
 
-const INSPECTOR_TABS = ["Track", "Lyrics", "Style", "Footage", "QA"];
+const INSPECTOR_TABS = ["Track", "Lyrics", "Style", "Footage", "Render", "QA", "Promo"];
 const MOCK_TRACK_ID = "demo-track";
 
 function formatClock(seconds: number): string {
@@ -82,11 +86,25 @@ export function EditorWorkspace({
 
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
 
+  const renderQueue = useRenderQueue({
+    dataSource,
+    projectId,
+    trackId,
+    onManifest,
+    onChanged,
+  });
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const editing = tag === "input" || tag === "textarea" || tag === "select";
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key === "Enter") {
+        event.preventDefault();
+        void renderQueue.startRender();
+        return;
+      }
       if (event.key === "Escape" && !editing) onClose();
       if (event.key === " " && !editing && trackId) {
         event.preventDefault();
@@ -95,7 +113,7 @@ export function EditorWorkspace({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, trackId]);
+  }, [onClose, trackId, renderQueue.startRender]);
 
   // Resolve active track id (ProjectManifest.track summary has no id).
   useEffect(() => {
@@ -275,9 +293,9 @@ export function EditorWorkspace({
       </header>
 
       <div className="editor-note">
-        M4: Футаж-пул, авто-сториборд и EDL, Style &amp; Fonts, превью с proxy-fallback.
-        UI-трек ведёт <strong>@Himax94</strong> в <code>web/src/editor/**</code>; контракт —{" "}
-        <code>docs/EDITOR_UI_CONTRACT.md</code>.
+        M5: Render Queue с вариантами и QA_STRICT, QA-панель с метриками и контактным листом,
+        промо-план и экспорт (zip / Drive / Telegram). UI-трек ведёт <strong>@Himax94</strong> в{" "}
+        <code>web/src/editor/**</code>; контракт — <code>docs/EDITOR_UI_CONTRACT.md</code>.
       </div>
 
       <div className="editor-body">
@@ -500,14 +518,14 @@ export function EditorWorkspace({
                 onChanged={onChanged}
               />
             )}
+            {tab === "Render" && (
+              <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />
+            )}
             {tab === "QA" && (
-              <div className="editor-inspector-block">
-                <div className="editor-section-title">QA</div>
-                <div className="editor-placeholder-card editor-placeholder-muted">
-                  QA-отчёт и проверки появятся в M5 (после рендера). Сейчас доступны EDL-статус и
-                  preview-proxy во вкладках Footage и Style.
-                </div>
-              </div>
+              <QaPanel queue={renderQueue} dataSource={dataSource} onGotoTab={setTab} />
+            )}
+            {tab === "Promo" && (
+              <PromoPanel trackId={trackId} dataSource={dataSource} onChanged={onChanged} />
             )}
           </div>
         </aside>

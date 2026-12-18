@@ -338,3 +338,270 @@ export function listPresets(): Promise<{ presets: StylePreset[] }> {
 export function createPreset(payload: StylePresetCreate): Promise<{ preset: StylePreset }> {
   return jsonRequest("/api/presets", jsonBody("POST", payload));
 }
+
+// ---------------------------------------------------------------------- M5: render / QA / promo / export
+export type QaStatus = "pass" | "warn" | "fail";
+
+export type QaCheck = {
+  id: string;
+  status: QaStatus;
+  metric: unknown;
+  expected: unknown;
+  threshold: unknown;
+  message?: string | null;
+};
+
+export type QaReport = {
+  schema_version?: number;
+  job_id: string;
+  variant: number;
+  status: QaStatus;
+  score: number;
+  checks: QaCheck[];
+  llm_review?: Record<string, unknown> | null;
+  artifacts?: Record<string, string>;
+};
+
+export type RenderManifestSegment = {
+  index: number;
+  asset_id: string;
+  in: number;
+  out: number;
+  frames: number;
+  timeline_start_frame: number;
+  timeline_end_frame: number;
+};
+
+export type RenderManifest = {
+  schema_version: number;
+  job_id: string;
+  variant: number;
+  fps: number;
+  resolution: [number, number] | number[];
+  duration_frames: number;
+  duration_sec: number;
+  encoder: string;
+  cuts_frames: number[];
+  cuts_sec: number[];
+  segments: RenderManifestSegment[];
+  audio: { asset_id: string; in: number; out: number };
+  subtitles?: { ass_sha256?: string | null };
+  models?: Record<string, string>;
+};
+
+export type RenderReportResponse = {
+  job_id: string;
+  variant: number;
+  manifest: RenderManifest;
+  qa: QaReport;
+  video_url: string | null;
+};
+
+export type RenderRequest = {
+  variants?: number;
+  seed?: number | null;
+  qa_strict?: boolean | null;
+};
+
+export type RenderVariantResult = {
+  variant: number;
+  video_path: string;
+  manifest_path: string;
+  qa_path: string;
+  ass_path: string;
+  qa_status: QaStatus;
+  qa_score: number;
+};
+
+export type RenderJobResult = {
+  job_id: string;
+  track_id: string;
+  status: string;
+  qa_strict: boolean;
+  variants: RenderVariantResult[];
+  manifest?: ProjectManifest;
+  sync?: SyncOutcome | null;
+};
+
+export function renderJobResult(job: JobInfo): RenderJobResult | null {
+  const result = job.result;
+  if (!result || typeof result !== "object") return null;
+  const candidates = (result as { variants?: unknown }).variants;
+  if (!Array.isArray(candidates)) return null;
+  const variants = candidates
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      variant: Number(item.variant ?? 1),
+      video_path: String(item.video_path ?? ""),
+      manifest_path: String(item.manifest_path ?? ""),
+      qa_path: String(item.qa_path ?? ""),
+      ass_path: String(item.ass_path ?? ""),
+      qa_status: (item.qa_status === "pass" || item.qa_status === "warn" || item.qa_status === "fail"
+        ? item.qa_status
+        : "warn") as QaStatus,
+      qa_score: Number(item.qa_score ?? 0),
+    }));
+  if (variants.length === 0) return null;
+  return {
+    job_id: String((result as Record<string, unknown>).job_id ?? job.id),
+    track_id: String((result as Record<string, unknown>).track_id ?? ""),
+    status: String((result as Record<string, unknown>).status ?? "done"),
+    qa_strict: Boolean((result as Record<string, unknown>).qa_strict),
+    variants,
+    manifest:
+      (result as { manifest?: ProjectManifest }).manifest ?? undefined,
+    sync: (result as { sync?: SyncOutcome | null }).sync ?? null,
+  };
+}
+
+export type PromoValidation = {
+  schema: "pass" | "fail";
+  rules: "pass" | "fail";
+  critic: "pass" | "fail";
+};
+
+export type MomentAnalysis = {
+  section: string;
+  mood: string;
+  energy: number;
+  hook_line: string;
+};
+
+export type PromoPlan = {
+  schema_version?: number;
+  track_id: string;
+  video_hook: string;
+  post_caption: string;
+  filming_idea: string;
+  promo_strategy: string[];
+  moment_analysis?: MomentAnalysis | null;
+  validation: PromoValidation;
+};
+
+export type PromoSkillMeta = {
+  source: string;
+  provider?: string | null;
+  model?: string | null;
+  attempts?: number;
+  revisions?: number;
+  error?: string | null;
+};
+
+export type PromoMeta = {
+  schema_version?: number;
+  track_id?: string;
+  platform?: string;
+  source?: string;
+  provider?: string | null;
+  model?: string | null;
+  skills?: Record<string, PromoSkillMeta>;
+  validation?: Partial<Record<"schema" | "rules" | "critic", string>>;
+  created_at?: string;
+};
+
+export type PromoBundle = {
+  promo: PromoPlan;
+  path: string;
+  manifest?: ProjectManifest;
+  sync?: SyncOutcome | null;
+  meta?: PromoMeta | null;
+};
+
+export type ExportDriveResponse = {
+  job_id: string;
+  variant: number;
+  drive_folder_id: string;
+  uploaded: Record<string, unknown>[];
+};
+
+export type ExportTelegramResponse = {
+  job_id: string;
+  variant: number;
+  ok: boolean;
+  chat_id: string;
+  message_id: number | null;
+};
+
+function queryString(params: Record<string, string | number | boolean | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined) continue;
+    search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `?${query}` : "";
+}
+
+export function renderFileUrl(jobId: string, variant: number): string {
+  return `/api/renders/${encodeURIComponent(jobId)}/file${queryString({ variant })}`;
+}
+
+export function renderContactSheetUrl(jobId: string, variant: number): string {
+  return `/api/renders/${encodeURIComponent(jobId)}/contact-sheet${queryString({ variant })}`;
+}
+
+export function renderExportUrl(
+  jobId: string,
+  variant: number,
+  strict?: boolean,
+): string {
+  return `/api/renders/${encodeURIComponent(jobId)}/export${queryString({ variant, strict })}`;
+}
+
+export async function startRender(
+  trackId: string,
+  request: RenderRequest = {},
+): Promise<JobInfo> {
+  const response = await jsonRequest<{ job: JobInfo; job_id: string }>(
+    `/api/tracks/${encodeURIComponent(trackId)}/render`,
+    jsonBody("POST", request),
+  );
+  if (!response.job) throw new ApiError(0, "invalid_job_response", "Сервер не вернул задачу рендера");
+  return response.job;
+}
+
+export function getRenderQa(jobId: string, variant = 1): Promise<RenderReportResponse> {
+  return jsonRequest(
+    `/api/renders/${encodeURIComponent(jobId)}/qa${queryString({ variant })}`,
+  );
+}
+
+export function exportRenderDrive(
+  jobId: string,
+  variant: number,
+  strict?: boolean,
+): Promise<ExportDriveResponse> {
+  return jsonRequest(
+    `/api/renders/${encodeURIComponent(jobId)}/export/drive${queryString({ variant, strict })}`,
+    { method: "POST" },
+  );
+}
+
+export function exportRenderTelegram(
+  jobId: string,
+  variant: number,
+  options: { strict?: boolean; chatId?: string | null } = {},
+): Promise<ExportTelegramResponse> {
+  const body = options.chatId ? { chat_id: options.chatId } : {};
+  return jsonRequest(
+    `/api/renders/${encodeURIComponent(jobId)}/export/telegram${queryString({
+      variant,
+      strict: options.strict,
+    })}`,
+    jsonBody("POST", body),
+  );
+}
+
+export function getPromo(trackId: string): Promise<PromoBundle> {
+  return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/promo`);
+}
+
+export function generatePromo(
+  trackId: string,
+  platform = "reels",
+): Promise<PromoBundle> {
+  return jsonRequest(
+    `/api/tracks/${encodeURIComponent(trackId)}/promo/generate`,
+    jsonBody("POST", { platform }),
+  );
+}

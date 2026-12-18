@@ -16,6 +16,8 @@ from app.api.footage_routes import router as footage_router
 from app.api.job_routes import router as job_router
 from app.api.lyrics_routes import router as lyrics_router
 from app.api.project_routes import router as project_router
+from app.api.promo_routes import router as promo_router
+from app.api.render_routes import router as render_router
 from app.api.routes import router
 from app.api.style_routes import router as style_router
 from app.api.track_routes import router as track_router
@@ -30,6 +32,7 @@ from app.footage.handler import (
     make_preview_proxy_handler,
 )
 from app.jobs.runtime import JobRuntime
+from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
 from app.tracks.handler import make_analyze_track_handler
 
@@ -83,6 +86,11 @@ def create_app(
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,
             ),
+            "render_video": make_render_video_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
         },
     )
 
@@ -124,6 +132,8 @@ def create_app(
     app.include_router(lyrics_router)
     app.include_router(footage_router)
     app.include_router(style_router)
+    app.include_router(render_router)
+    app.include_router(promo_router)
     app.include_router(job_router)
     app.dependency_overrides[get_settings] = lambda: app_settings
 

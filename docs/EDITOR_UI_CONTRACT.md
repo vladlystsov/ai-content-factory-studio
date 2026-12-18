@@ -200,8 +200,20 @@ excluded, locked }`. Форма добавлена в `app/contracts/footage.py`
 | `GET /api/tracks/{id}/preview/data` | данные для real-time preview | `{ edl, subtitle_events, proxy_urls, audio_url }` |
 | `POST /api/tracks/{id}/preview/proxy` | fallback proxy-рендер | `{ job: JobInfo, job_id }` |
 | `GET /api/assets/{id}/proxy` | streaming 540p proxy (fallback — исходный файл) | `video/mp4` или исходный MIME |
-| `POST /api/tracks/{id}/render` | рендер N вариантов | body: `{ variants?: number, seed?: number }`; `{ job, job_id }` |
-| `GET /api/renders/{id}/qa` | QA-отчёт варианта | `{ qa: QaReport, manifest: RenderManifest }` |
+| `POST /api/tracks/{id}/render` | рендер N вариантов | body: `{ variants?: 1..5, seed?: number, qa_strict?: boolean }`; `{ job, job_id }` (результат джобы: `{ job_id, track_id, status, qa_strict, variants[], manifest, sync }`) |
+| `GET /api/renders/{job}/qa?variant=N` | QA-отчёт варианта | `{ job_id, variant, manifest: RenderManifest, qa: QaReport, video_url }` |
+| `GET /api/renders/{job}/file?variant=N` | mp4 варианта | `video/mp4` |
+| `GET /api/renders/{job}/contact-sheet?variant=N` | контактный лист 3×2 | `image/jpeg` |
+| `GET /api/renders/{job}/export?variant=N&strict=` | ZIP-бандл (mp4, manifest, QA, ASS, contact sheet, promo_plan) | `application/zip`; при `QA_STRICT` и QA `fail` — 422 `render_validation` |
+| `POST /api/renders/{job}/export/drive?variant=N&strict=` | выгрузка бандла в Google Drive | `{ job_id, variant, drive_folder_id, uploaded[] }` |
+| `POST /api/renders/{job}/export/telegram?variant=N&strict=` | отправка mp4 в Telegram | body: `{ chat_id?: string }`; `{ job_id, variant, ok, chat_id, message_id }` |
+| `GET /api/tracks/{id}/promo` | сохранённый промо-план | `{ promo: PromoPlan, path, manifest, meta }`; 404 `promo_not_found` |
+| `POST /api/tracks/{id}/promo/generate` | сгенерировать промо-план | body: `{ platform?: "reels" \| "shorts" \| "tiktok" }`; `{ promo, path, manifest, sync, meta }` |
+
+`meta` промо-плана (`promo_meta.json`, sidecar рядом с `promo_plan.json`): `schema_version`,
+`track_id`, `platform`, `source` (`ollama|deterministic`), `provider`, `model`, `skills`
+(`moment_analyst`, `promo_producer`, `plan_critic`: `source`, `provider`, `model`, `attempts`,
+`revisions`, `error?`), `validation`, `created_at`.
 
 `EditDecisionList` (`app/contracts/edl.py`, пример — `DATA_MODEL.md §3.5`): ключевые поля —
 `edl_id`, `track_id`, `fps`, `resolution` (вертикальное), `duration_sec` (= длине `fragment`

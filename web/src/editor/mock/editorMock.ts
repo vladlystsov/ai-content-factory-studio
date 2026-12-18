@@ -2,12 +2,21 @@
 import {
   DEFAULT_SUBTITLE_STYLE,
   type EditDecisionList,
+  type ExportDriveResponse,
+  type ExportTelegramResponse,
   type FontItem,
   type FootageAnalysis,
   type FootageItem,
   type FootagePatch,
   type FootagePlanRequest,
   type PreviewData,
+  type PromoBundle,
+  type PromoPlan,
+  type QaCheck,
+  type QaReport,
+  type RenderManifest,
+  type RenderReportResponse,
+  type RenderRequest,
   type StylePreset,
   type StylePresetCreate,
   type SubtitleEvent,
@@ -172,6 +181,192 @@ function doneJob(type: string, result: Record<string, unknown>): JobInfo {
   };
 }
 
+function reportKey(jobId: string, variant: number): string {
+  return `${jobId}:${variant}`;
+}
+
+function demoContactSheetUrl(): string {
+  const colors = ["#20323f", "#2b3a2f", "#3a2c3f", "#3f3324", "#24364a", "#3b2a2a"];
+  const labels = ["0:00", "0:03", "0:06", "0:09", "0:12", "0:15"];
+  const tiles = labels
+    .map((label, index) => {
+      const col = index % 3;
+      const row = Math.floor(index / 3);
+      const x = 8 + col * 116;
+      const y = 8 + row * 88;
+      return (
+        `<rect x="${x}" y="${y}" width="108" height="80" rx="7" fill="${colors[index]}"/>` +
+        `<rect x="${x + 8}" y="${y + 8}" width="40" height="6" rx="3" fill="rgba(255,255,255,0.22)"/>` +
+        `<circle cx="${x + 78}" cy="${y + 30}" r="14" fill="rgba(200,245,96,0.22)"/>` +
+        `<text x="${x + 8}" y="${y + 69}" font-family="monospace" font-size="10" fill="rgba(255,255,255,0.72)">${label}</text>`
+      );
+    })
+    .join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="180" viewBox="0 0 360 180">` +
+    `<rect width="360" height="180" fill="#111820"/>${tiles}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function demoRenderManifest(jobId: string, variant: number): RenderManifest {
+  const fps = 30;
+  const cutsFrames = [0, 90, 180, 270, 360];
+  return {
+    schema_version: 1,
+    job_id: jobId,
+    variant,
+    fps,
+    resolution: [1080, 1920],
+    duration_frames: 360,
+    duration_sec: 12,
+    encoder: "libx264",
+    cuts_frames: cutsFrames,
+    cuts_sec: cutsFrames.map((frame) => Number((frame / fps).toFixed(3))),
+    segments: cutsFrames.slice(0, -1).map((startFrame, index) => ({
+      index: index + 1,
+      asset_id: `demo-clip-${(index % 3) + 1}`,
+      in: 0,
+      out: 3,
+      frames: 90,
+      timeline_start_frame: startFrame,
+      timeline_end_frame: cutsFrames[index + 1],
+    })),
+    audio: { asset_id: "demo-audio", in: 0, out: 12 },
+    subtitles: { ass_sha256: null },
+    models: { renderer: "ffmpeg", encoder: "libx264" },
+  };
+}
+
+function demoRenderReport(jobId: string, variant: number): RenderReportResponse {
+  const checks: QaCheck[] = [
+    { id: "media.resolution", status: "pass", metric: [1080, 1920], expected: [1080, 1920], threshold: null },
+    {
+      id: "media.duration",
+      status: "pass",
+      metric: { actual_sec: 12.0, expected_sec: 12.0 },
+      expected: null,
+      threshold: { tolerance_sec: 0.05 },
+    },
+    { id: "media.fps", status: "pass", metric: { actual: 30, expected: 30 }, expected: 30, threshold: null },
+    {
+      id: "media.streams",
+      status: "pass",
+      metric: { has_video: true, has_audio: true },
+      expected: { has_video: true, has_audio: true },
+      threshold: null,
+    },
+    {
+      id: "sync.cuts",
+      status: "pass",
+      metric: { cuts_count: 5, first: 0, last: 360, duration_frames: 360 },
+      expected: "cuts start at 0 and end at duration_frames",
+      threshold: null,
+    },
+    {
+      id: "sync.scene_cut",
+      status: "pass",
+      metric: { matched: 3, expected: 3, max_error_ms: 22.4, mean_error_ms: 11.8, scene_count: 4 },
+      expected: null,
+      threshold: { max_error_ms: 100, mean_error_ms: 50 },
+    },
+    { id: "subs.empty", status: "pass", metric: { empty_events: [] }, expected: "no empty subtitle events", threshold: null },
+    {
+      id: "subs.overlap",
+      status: "pass",
+      metric: { overlaps: [], count: 0 },
+      expected: null,
+      threshold: { max_overlap_sec: 0.05 },
+    },
+    {
+      id: "subs.reading_speed",
+      status: "warn",
+      metric: { too_fast: [{ index: 1, cps: 22.4, text: "вторая строка демо-текста" }], count: 1 },
+      expected: null,
+      threshold: { max_cps: 20 },
+      message: "Есть строки с высокой скоростью чтения",
+    },
+    {
+      id: "audio.loudness",
+      status: "pass",
+      metric: { mean_volume_db: -16.8 },
+      expected: null,
+      threshold: { min_db: -45, max_db: -5 },
+    },
+    {
+      id: "visual.black_frames",
+      status: "pass",
+      metric: { black_duration_sec: 0 },
+      expected: null,
+      threshold: { max_black_duration_sec: 0.5 },
+    },
+    {
+      id: "visual.freeze",
+      status: "pass",
+      metric: { freeze_duration_sec: 0 },
+      expected: null,
+      threshold: { max_freeze_duration_sec: 1 },
+    },
+  ];
+  const warnCount = checks.filter((check) => check.status === "warn").length;
+  const failCount = checks.filter((check) => check.status === "fail").length;
+  const passCount = checks.length - warnCount - failCount;
+  const qa: QaReport = {
+    schema_version: 1,
+    job_id: jobId,
+    variant,
+    status: failCount > 0 ? "fail" : warnCount > 0 ? "warn" : "pass",
+    score: Math.round(((passCount + warnCount * 0.5) / checks.length) * 10000) / 10000,
+    checks,
+    llm_review: null,
+    artifacts: { contact_sheet: `renders/${jobId}/variant_${variant}.contact_sheet.jpg` },
+  };
+  return {
+    job_id: jobId,
+    variant,
+    manifest: demoRenderManifest(jobId, variant),
+    qa,
+    video_url: null,
+  };
+}
+
+function demoPromoPlan(trackId: string, platform: string): PromoPlan {
+  const normalized = platform.toLowerCase();
+  const strategy =
+    normalized === "tiktok"
+      ? [
+          "Выложи вертикальный ролик с хуком в первые 2 секунды и крупным субтитром.",
+          "Добавь 4–5 тематических хэштегов и призыв сохранить звук.",
+          "Через 24 часа опубликуй альтернативное начало и сравни удержание.",
+        ]
+      : normalized === "shorts" || normalized === "youtube_shorts"
+        ? [
+            "Опубликуй Shorts с хуком в первые 2 секунды и названием трека в подписи.",
+            "Закрепи комментарий с вопросом к зрителям и ссылкой на полный трек.",
+            "Сделай второй Shorts с другим фрагментом и сравни удержание.",
+          ]
+        : [
+            "Опубликуй Reels с хуком в первые 2 секунды и названием трека в подписи.",
+            "Ответь на первые комментарии вопросом, чтобы поднять вовлечение.",
+            "Повтори пост с другим кадром и отметь лучший вариант по удержанию.",
+          ];
+  return {
+    schema_version: 1,
+    track_id: trackId,
+    video_hook: "Демо-хук трека — покажи самый громкий момент в первые 2 секунды",
+    post_caption:
+      "Демо-трек — ACF Studio. Фрагмент с настроением dark (trap). Какой момент зашёл больше всего?\n\n#music #newmusic #reels #shorts #trap #dark",
+    filming_idea:
+      "Сними крупный план под первый хук, добавь движение камеры и смену кадра на припев.",
+    promo_strategy: strategy,
+    moment_analysis: {
+      section: "chorus",
+      mood: "dark",
+      energy: 0.78,
+      hook_line: "Демо-хук трека — покажи самый громкий момент в первые 2 секунды",
+    },
+    validation: { schema: "pass", rules: "pass", critic: "pass" },
+  };
+}
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -183,6 +378,46 @@ export function createMockEditorDataSource(): EditorDataSource {
   const edls = new Map<string, EdlSaveResult>();
   let presetCounter = 0;
   let fontCounter = 0;
+  let renderCounter = 1;
+  const reports = new Map<string, RenderReportResponse>();
+  const promoByTrack = new Map<string, PromoPlan>();
+  const seedReport = demoRenderReport("mock-render-1", 1);
+  reports.set(reportKey("mock-render-1", 1), seedReport);
+  const seedNow = new Date().toISOString();
+  let renderJobs: JobInfo[] = [
+    {
+      id: "mock-render-1",
+      type: "render_video",
+      project_id: "mock-project",
+      status: "done",
+      progress: 1,
+      stage: "done",
+      result: {
+        job_id: "mock-render-1",
+        track_id: "demo-track",
+        status: "done",
+        qa_strict: false,
+        variants: [
+          {
+            variant: 1,
+            video_path: "renders/mock-render-1/variant_1.mp4",
+            manifest_path: "renders/mock-render-1/variant_1.render_manifest.json",
+            qa_path: "renders/mock-render-1/variant_1.qa_report.json",
+            ass_path: "renders/mock-render-1/variant_1.ass",
+            qa_status: seedReport.qa.status,
+            qa_score: seedReport.qa.score,
+          },
+        ],
+      },
+      error: null,
+      cancel_requested: false,
+      payload: { track_id: "demo-track", variants: 1, seed: null, qa_strict: false },
+      created_at: seedNow,
+      started_at: seedNow,
+      finished_at: seedNow,
+    },
+  ];
+  promoByTrack.set("demo-track", demoPromoPlan("demo-track", "reels"));
 
   const patchItem = (assetId: string, patch: FootagePatch): FootageItem => {
     const item = footage.find((candidate) => candidate.asset_id === assetId);
@@ -454,6 +689,151 @@ export function createMockEditorDataSource(): EditorDataSource {
       };
       presets = [...presets, preset];
       return clone(preset);
+    },
+    async listRenderJobs() {
+      return clone(renderJobs);
+    },
+    async startRender(trackId, request: RenderRequest = {}) {
+      if (!trackId) throw new Error("Нет активного трека (демо-данные)");
+      const variantsCount = Math.max(1, Math.min(5, Math.trunc(request.variants ?? 1)));
+      renderCounter += 1;
+      const jobId = `mock-render-${renderCounter}`;
+      const strict = Boolean(request.qa_strict);
+      const seed = request.seed ?? null;
+      const variants = Array.from({ length: variantsCount }, (_, index) => {
+        const variant = index + 1;
+        const report = demoRenderReport(jobId, variant);
+        reports.set(reportKey(jobId, variant), report);
+        return {
+          variant,
+          video_path: `renders/${jobId}/variant_${variant}.mp4`,
+          manifest_path: `renders/${jobId}/variant_${variant}.render_manifest.json`,
+          qa_path: `renders/${jobId}/variant_${variant}.qa_report.json`,
+          ass_path: `renders/${jobId}/variant_${variant}.ass`,
+          qa_status: report.qa.status,
+          qa_score: report.qa.score,
+        };
+      });
+      const now = new Date().toISOString();
+      const job: JobInfo = {
+        id: jobId,
+        type: "render_video",
+        project_id: "mock-project",
+        status: "done",
+        progress: 1,
+        stage: "done",
+        result: {
+          job_id: jobId,
+          track_id: trackId,
+          status: "done",
+          qa_strict: strict,
+          variants,
+        },
+        error: null,
+        cancel_requested: false,
+        payload: {
+          track_id: trackId,
+          variants: variantsCount,
+          seed,
+          qa_strict: strict,
+        },
+        created_at: now,
+        started_at: now,
+        finished_at: now,
+      };
+      renderJobs = [job, ...renderJobs];
+      return clone(job);
+    },
+    async cancelJob(jobId) {
+      const job = renderJobs.find((item) => item.id === jobId);
+      if (!job) throw new Error("Задача не найдена (демо-данные)");
+      if (job.status === "done" || job.status === "failed" || job.status === "cancelled") {
+        return clone(job);
+      }
+      const updated: JobInfo = {
+        ...job,
+        status: "cancelled",
+        stage: "cancelled",
+        finished_at: new Date().toISOString(),
+      };
+      renderJobs = renderJobs.map((item) => (item.id === jobId ? updated : item));
+      return clone(updated);
+    },
+    async getRenderQa(jobId, variant) {
+      const report = reports.get(reportKey(jobId, variant));
+      if (!report) throw new Error("QA-отчёт не найден (демо-данные)");
+      return clone(report);
+    },
+    renderFileUrl() {
+      return "";
+    },
+    contactSheetUrl() {
+      return demoContactSheetUrl();
+    },
+    exportRenderZipUrl() {
+      return null;
+    },
+    async exportRenderDrive(jobId, variant): Promise<ExportDriveResponse> {
+      return {
+        job_id: jobId,
+        variant,
+        drive_folder_id: "demo-drive-folder",
+        uploaded: [
+          { id: "demo-drive-file-1", name: `variant_${variant}.mp4` },
+          { id: "demo-drive-file-2", name: `variant_${variant}.qa_report.json` },
+        ],
+      };
+    },
+    async exportRenderTelegram(
+      jobId,
+      variant,
+      options = {},
+    ): Promise<ExportTelegramResponse> {
+      return {
+        job_id: jobId,
+        variant,
+        ok: true,
+        chat_id: options.chatId || "demo-chat",
+        message_id: 42,
+      };
+    },
+    async getPromo(trackId) {
+      const promo = promoByTrack.get(trackId);
+      if (!promo) return null;
+      return {
+        promo: clone(promo),
+        path: `tracks/${trackId}/promo_plan.json`,
+        meta: {
+          schema_version: 1,
+          track_id: trackId,
+          platform: "reels",
+          source: "deterministic",
+          provider: "deterministic",
+          model: null,
+          skills: {},
+          validation: { ...promo.validation },
+        },
+      };
+    },
+    async generatePromo(trackId, platform = "reels"): Promise<PromoBundle> {
+      const promo = demoPromoPlan(trackId, platform);
+      promoByTrack.set(trackId, promo);
+      return {
+        promo: clone(promo),
+        path: `tracks/${trackId}/promo_plan.json`,
+        manifest: undefined,
+        sync: null,
+        meta: {
+          schema_version: 1,
+          track_id: trackId,
+          platform,
+          source: "deterministic",
+          provider: "deterministic",
+          model: null,
+          skills: {},
+          validation: { ...promo.validation },
+        },
+      };
     },
   };
 }
