@@ -15,10 +15,12 @@ from app.db.base import Database
 from app.db.models import User, UserSession, Workspace
 from app.drive.client import DriveClient
 from app.drive.service import DriveService
+from app.footage.service import FootageService
 from app.jobs.runtime import JobRuntime
 from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
 from app.security.crypto import TokenCipher
+from app.styles.service import StyleService
 from app.tracks.service import TrackService
 from app.utils.device import resolve_device_id
 
@@ -147,6 +149,32 @@ def get_lyrics_service(
 
 
 LyricsServiceDep = Annotated[LyricsService, Depends(get_lyrics_service)]
+
+
+def get_footage_service(
+    settings: SettingsDep,
+    db: DbDep,
+    projects: ProjectServiceDep,
+    tracks: TrackServiceDep,
+    runtime: JobRuntimeDep,
+) -> FootageService:
+    return FootageService(
+        db=db,
+        settings=settings,
+        projects=projects,
+        tracks=tracks,
+        runtime=runtime,
+    )
+
+
+FootageServiceDep = Annotated[FootageService, Depends(get_footage_service)]
+
+
+def get_style_service(settings: SettingsDep) -> StyleService:
+    return StyleService(settings=settings)
+
+
+StyleServiceDep = Annotated[StyleService, Depends(get_style_service)]
 
 
 @dataclass(frozen=True)
