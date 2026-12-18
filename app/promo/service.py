@@ -40,6 +40,27 @@ _SYSTEM_RU = (
     "название трека на русском; иначе — на языке лирики. Не выдумывай факты, тайминги, "
     "BPM, секции и строки, которых нет во входных данных."
 )
+_SYSTEM_RU_FORCE = (
+    "Ты — часть AI Content Factory Studio. Отвечай ТОЛЬКО валидным JSON-объектом, "
+    "без markdown-обёрток и пояснений. Всегда пиши тексты на русском языке, даже если "
+    "лирика на другом языке. Не выдумывай факты, тайминги, BPM, секции и строки, "
+    "которых нет во входных данных."
+)
+_SYSTEM_EN = (
+    "You are part of AI Content Factory Studio. Reply with a single valid JSON object ONLY, "
+    "without markdown fences or explanations. Always write copy in English, even if the "
+    "lyrics are in another language. Never invent facts, timings, BPM, sections or lines "
+    "that are not in the input data."
+)
+
+
+def _system_prompt(settings: Settings) -> str:
+    language = (settings.content_language or "auto").strip().lower()
+    if language == "en":
+        return _SYSTEM_EN
+    if language == "ru":
+        return _SYSTEM_RU_FORCE
+    return _SYSTEM_RU
 
 
 @dataclass
@@ -350,7 +371,7 @@ def _call_skill(
 ) -> _SkillCall:
     skill = _load_skill(skill_name)
     system_parts = [
-        _SYSTEM_RU,
+        _system_prompt(settings),
         f"Skill: {skill_name}",
         f"Instructions:\n{skill.get('instructions', '')}",
     ]
@@ -527,6 +548,7 @@ def _generate_promo_plan(
         "bpm": bpm,
         "key": key_note,
         "duration_sec": track.duration_sec,
+        "content_language": settings.content_language,
     }
     base_moment = MomentAnalysis(section=section, mood=mood, energy=energy, hook_line=hook)
     skills_meta: dict[str, Any] = {}

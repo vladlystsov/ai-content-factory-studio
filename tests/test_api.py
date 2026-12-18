@@ -9,7 +9,13 @@ from app.main import create_app
 
 
 def make_client(tmp_path: Path) -> TestClient:
-    settings = Settings(workspace_root=tmp_path / "workspace", env="test")
+    settings = Settings(
+        workspace_root=tmp_path / "workspace",
+        env="test",
+        llm_provider="none",
+        telegram_bot_token=None,
+        telegram_chat_id=None,
+    )
     return TestClient(create_app(settings))
 
 
@@ -31,8 +37,19 @@ def test_diagnostics_creates_workspace_and_reports_checks(tmp_path: Path) -> Non
     assert response.status_code == 200
     payload = response.json()
     ids = {check["id"] for check in payload["checks"]}
-    assert {"runtime.python", "media.ffmpeg", "media.ffprobe", "gpu.nvidia", "storage.workspace"} <= ids
+    assert {
+        "runtime.python",
+        "media.ffmpeg",
+        "media.ffprobe",
+        "gpu.nvidia",
+        "render.encoder",
+        "storage.workspace",
+        "storage.cache",
+        "llm.provider",
+        "export.telegram",
+    } <= ids
     assert payload["status"] in {"ok", "warn", "error"}
+    assert payload["workspace_root"].endswith("workspace")
     assert (tmp_path / "workspace").is_dir()
 
 
@@ -42,8 +59,12 @@ def test_meta(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["milestone"] == "M2"
+    assert payload["milestone"] == "M6"
     milestones = {item["id"]: item["status"] for item in payload["milestones"]}
     assert milestones["M0"] == "done"
     assert milestones["M1"] == "done"
-    assert milestones["M2"] == "in_progress"
+    assert milestones["M2"] == "done"
+    assert milestones["M3"] == "done"
+    assert milestones["M4"] == "done"
+    assert milestones["M5"] == "done"
+    assert milestones["M6"] == "in_progress"
