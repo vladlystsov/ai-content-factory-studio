@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -349,6 +350,8 @@ class FootageService:
                 "seed": request.seed,
                 "keep_locked": request.keep_locked,
                 "regenerate": regenerate,
+                "duration_limit_sec": request.duration_limit_sec,
+                "allow_fallback_background": request.allow_fallback_background,
             },
         )
         self.runtime.submit(job.id, job.type)
@@ -375,6 +378,8 @@ class FootageService:
         seed: int | None = None,
         keep_locked: bool = True,
         regenerate: bool = False,
+        duration_limit_sec: float | None = None,
+        allow_fallback_background: bool = False,
         progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         project_dir = self._project_dir(user, project)
@@ -415,6 +420,17 @@ class FootageService:
                     brightness=analysis.brightness if analysis else 0.5,
                 )
             )
+        if not clips and allow_fallback_background:
+            fallback = self._ensure_fallback_background(
+                project_dir=project_dir,
+                project=project,
+                track=track,
+                duration_sec=float(duration_limit_sec or track.duration_sec or 30.0),
+                width=int(manifest.settings.resolution[0]),
+                height=int(manifest.settings.resolution[1]),
+            )
+            if fallback is not None:
+                clips.append(fallback)
         if not clips:
             raise FootageValidationError(
                 "В видео-пуле нет клипов с известной длительностью — загрузите видео"
@@ -424,6 +440,8 @@ class FootageService:
         if audio_asset is None:
             raise FootageValidationError("Аудио-ассет трека не найден")
         duration_sec = float(track.duration_sec or audio_asset.duration_sec or 0.0)
+        if duration_limit_sec is not None:
+            duration_sec = min(duration_sec, max(5.0, float(duration_limit_sec)))
         fps = int(manifest.settings.fps)
         resolution = manifest.settings.resolution
         if progress is not None:
@@ -470,6 +488,118 @@ class FootageService:
             "duration_sec": bundle.edl.duration_sec,
             "manifest": bundle.manifest.model_dump(mode="json"),
         }
+
+    def _ensure_fallback_background(
+        self,
+        *,
+        project_dir: Path,
+        project: Project,
+        track: Track,
+        duration_sec: float,
+        width: int,
+        height: int,
+    ) -> ClipInfo | None:
+        """Generate a simple mood background when no footage clips exist."""
+        ffmpeg = find_ffmpeg_tool("ffmpeg", self.settings.ffmpeg_path)
+        if ffmpeg is None:
+            return None
+
+        mood = (track.mood or "").lower()
+        palette = {
+            "energetic": "#2a1038",
+            "happy": "#1a2a3a",
+            "aggressive": "#2a0f14",
+            "dark": "#0b0d12",
+            "melancholic": "#101826",
+            "calm": "#0f1f1c",
+            "romantic": "#2a1320",
+        }
+        color = palette.get(mood, "#121722")
+        color2 = "#05070b"
+        safe_dur = max(10.0, min(float(duration_sec or 30.0), 120.0))
+        name = f"auto_bg_{(track.mood or 'neutral').lower()}_{width}x{height}.mp4"
+        rel = Path("assets") / "generated" / name
+        out_path = project_dir / rel
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            cmd = [
+                str(ffmpeg), "-y", "-v", "error",
+                "-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30",
+                "-f", "lavfi", "-i", f"color=c={color2}:s={width}x{height}:r=30",
+                "-filter_complex",
+                "[0:v][1:v]blend=all_mode=normal:all_opacity=0.35,format=yuv420p[v]",
+                "-map", "[v]",
+                "-t", f"{safe_dur:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+                "-pix_fmt", "yuv420p",
+                str(out_path),
+            ]
+            try:
+                completed = subprocess.run(cmd, capture_output=True, text=True)
+                if completed.returncode != 0 or not out_path.is_file():
+                    cmd2 = [
+                        str(ffmpeg), "-y", "-v", "error",
+                        "-f", "lavfi", "-i", f"color=c={color}:s={width}x{height}:r=30",
+                        "-t", f"{safe_dur:.3f}",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+                        "-pix_fmt", "yuv420p",
+                        str(out_path),
+                    ]
+                    subprocess.run(cmd2, capture_output=True, text=True)
+            except Exception:
+                return None
+
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            return None
+
+        sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
+        stat = out_path.stat()
+        existing = self.db.scalar(
+            select(Asset).where(Asset.project_id == project.id, Asset.sha256 == sha)
+        )
+        if existing is None:
+            existing = self.db.scalar(
+                select(Asset).where(Asset.project_id == project.id, Asset.local_path == rel.as_posix())
+            )
+        if existing is None:
+            asset = Asset(
+                id=str(uuid.uuid4()),
+                project_id=project.id,
+                kind=AssetKind.VIDEO,
+                original_name=name,
+                mime="video/mp4",
+                size_bytes=stat.st_size,
+                sha256=sha,
+                local_path=rel.as_posix(),
+                drive_file_id=None,
+                duration_sec=safe_dur,
+                width=width,
+                height=height,
+                fps=30.0,
+                meta_json={"generated": True, "purpose": "mood_background", "mood": track.mood},
+            )
+            self.db.add(asset)
+            self.db.flush()
+            existing = asset
+        else:
+            existing.duration_sec = safe_dur
+            existing.width = width
+            existing.height = height
+            existing.fps = 30.0
+            existing.local_path = rel.as_posix()
+            self.db.add(existing)
+            self.db.flush()
+
+        return ClipInfo(
+            asset_id=existing.id,
+            duration_sec=safe_dur,
+            favorite=False,
+            excluded=False,
+            locked=False,
+            motion=0.1,
+            brightness=0.3,
+        )
 
     # ------------------------------------------------------------------ EDL store
     def _read_edl_optional(self, project_dir: Path, track_id: str) -> EditDecisionList | None:

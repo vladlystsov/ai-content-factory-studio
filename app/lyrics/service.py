@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.contracts import LyricsDocument, LyricsFlags, ProjectManifest
+from app.contracts.lyrics import LyricsLine, LyricsWord
 from app.contracts.project import LyricsRef
 from app.db.models import Project, Track, User, Workspace
 from app.lyrics.errors import LyricsNotFound, LyricsValidationError
@@ -22,7 +23,7 @@ from app.lyrics.formats import (
     to_lrc_document,
 )
 from app.lyrics.lrc import format_lrc
-from app.projects.service import ProjectService, SyncOutcome
+from app.projects.service import ProjectService, SyncOutcome, read_manifest
 from app.tracks.service import TrackService
 
 MAX_LYRICS_IMPORT_BYTES = 2 * 1024 * 1024
@@ -263,6 +264,119 @@ class LyricsService:
             sync=sync,
         )
         return manifest, outcome
+
+    def generate_draft(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        duration_limit_sec: float | None = None,
+        sync: bool = True,
+    ) -> LyricsBundle:
+        """Create a timed draft from analysis sections when no lyrics exist yet."""
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self._project_dir(user, project)
+        existing = self._read_document(project_dir, track.id)
+        if existing is not None and existing.lines:
+            return LyricsBundle(
+                document=existing,
+                lrc=format_lrc(
+                    to_lrc_document(existing, metadata={"ti": track.title, "ar": track.artist})
+                ),
+                path=lyrics_json_rel_path(track.id),
+                manifest=read_manifest(project_dir),
+            )
+
+        try:
+            analysis, _path, _version, _warning = self.tracks.analysis_bundle(
+                user=user, project=project, track=track
+            )
+        except Exception:
+            analysis = None
+
+        duration = float((analysis.duration_sec if analysis else None) or track.duration_sec or 30.0)
+        if duration_limit_sec is not None:
+            duration = min(duration, max(5.0, float(duration_limit_sec)))
+        sections = list(analysis.sections) if analysis and analysis.sections else []
+        if not sections:
+            t = 0.0
+            idx = 1
+            while t < duration - 0.1:
+                end = min(duration, t + 4.0)
+                sections.append(type("S", (), {"label": f"part_{idx}", "start": t, "end": end})())
+                t = end
+                idx += 1
+
+        labels = {
+            "intro": "Интро",
+            "verse": "Куплет",
+            "pre_chorus": "Пред-припев",
+            "pre-chorus": "Пред-припев",
+            "chorus": "Припев",
+            "hook": "Хук",
+            "bridge": "Бридж",
+            "outro": "Аутро",
+            "drop": "Дроп",
+            "break": "Брейк",
+        }
+        lines: list[LyricsLine] = []
+        for index, section in enumerate(sections, start=1):
+            start = float(getattr(section, "start", 0.0) or 0.0)
+            end = float(getattr(section, "end", start + 2.0) or (start + 2.0))
+            start = max(0.0, min(start, duration))
+            end = max(start + 0.5, min(end, duration))
+            if start >= duration - 0.1:
+                continue
+            raw_label = str(getattr(section, "label", "part") or "part")
+            text = labels.get(
+                raw_label.lower().replace(" ", "_"), raw_label.replace("_", " ").capitalize()
+            ) or "..."
+            line_id = f"l{index:03d}"
+            start_ms = int(round(start * 1000))
+            end_ms = int(round(end * 1000))
+            lines.append(
+                LyricsLine(
+                    id=line_id,
+                    text=text,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    words=[LyricsWord(id=f"{line_id}_w1", text=text, start_ms=start_ms, end_ms=end_ms)],
+                )
+            )
+            if len(lines) >= 48:
+                break
+
+        if not lines:
+            end_ms = min(4000, int(duration * 1000))
+            lines = [
+                LyricsLine(
+                    id="l001",
+                    text="...",
+                    start_ms=0,
+                    end_ms=end_ms,
+                    words=[LyricsWord(id="l001_w1", text="...", start_ms=0, end_ms=end_ms)],
+                )
+            ]
+
+        document = LyricsDocument(track_id=track.id, source="imported", language="auto", lines=lines)
+        normalized = normalize_document(document, track_id=track.id, existing=None, bump_version=True)
+        lrc_text = self._write_document(project_dir, track, normalized, existing=None)
+        manifest, outcome = self._update_manifest(
+            user=user,
+            workspace=workspace,
+            project=project,
+            track=track,
+            document=normalized,
+            sync=sync,
+        )
+        return LyricsBundle(
+            document=normalized,
+            lrc=lrc_text,
+            path=lyrics_json_rel_path(track.id),
+            manifest=manifest,
+            sync=outcome,
+        )
 
     # ------------------------------------------------------------------ export / validate
     def export(

@@ -29,6 +29,7 @@ import {
 import { Onboarding, ONBOARDING_DONE_KEY, ONBOARDING_STEP_KEY } from "./Onboarding";
 import { SettingsPanel } from "./SettingsPanel";
 import { TrackPanel } from "./TrackPanel";
+import { QuickCreatePanel } from "./QuickCreatePanel";
 import { EditorWorkspace } from "./editor/EditorWorkspace";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -475,6 +476,8 @@ function ProjectDetailModal({
               Открыть редактор
             </button>
           </div>
+
+          <QuickCreatePanel projectId={project.id} onOpenEditor={() => setEditorOpen(true)} />
 
           <div className="stat-row">
             <div className="stat">

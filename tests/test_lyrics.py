@@ -392,10 +392,12 @@ def test_lyrics_import_formats_encoding_and_errors(tmp_path: Path) -> None:
         assert too_big.status_code == 400
         assert too_big.json()["detail"]["code"] == "invalid_lyrics"
 
-        # Generate is an explicit 501 stub until Whisper/alignment lands.
+        # Generate creates a timed draft (section-based) when no lyrics exist.
         generated = client.post(f"/api/tracks/{track_id}/lyrics/generate")
-        assert generated.status_code == 501
-        assert generated.json()["detail"]["code"] == "lyrics_generation_unavailable"
+        assert generated.status_code == 200
+        draft = generated.json()
+        assert draft["lyrics"]["track_id"] == track_id
+        assert len(draft["lyrics"]["lines"]) >= 1
 
         # Missing track import.
         missing = client.post(

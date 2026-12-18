@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Query, Response, UploadFile
 
 from app.api.deps import AuthDep, LyricsServiceDep
 from app.contracts import LyricsDocument
@@ -109,15 +109,17 @@ def validate_lyrics(
     }
 
 
-@router.post("/tracks/{track_id}/lyrics/generate", status_code=status.HTTP_501_NOT_IMPLEMENTED)
-def generate_lyrics(track_id: str) -> dict[str, Any]:
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={
-            "code": "lyrics_generation_unavailable",
-            "message": (
-                "Автогенерация LRC появится после E1 (Whisper/forced alignment). "
-                "Пока используйте импорт .lrc/.srt/.txt или ручной редактор."
-            ),
-        },
+@router.post("/tracks/{track_id}/lyrics/generate")
+def generate_lyrics(
+    track_id: str,
+    auth: AuthDep,
+    service: LyricsServiceDep,
+    duration_limit_sec: float | None = Query(default=None, ge=5.0, le=600.0),
+) -> dict[str, Any]:
+    bundle = service.generate_draft(
+        user=auth.user,
+        workspace=auth.workspace,
+        track_id=track_id,
+        duration_limit_sec=duration_limit_sec,
     )
+    return _bundle_payload(bundle)

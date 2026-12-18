@@ -2046,3 +2046,20 @@ a.nav-item:hover {
     gap: 4px;
   }
 }
+
+/* Quick create */
+.quick-panel { margin-top: 16px; }
+.quick-lead { margin: 0 0 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.quick-controls { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+.quick-track-field { min-width: 260px; flex: 1; }
+.quick-steps { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.quick-step { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,0.02); }
+.quick-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: #5a6472; flex: 0 0 auto; }
+.quick-dot-running { background: #f0c36a; box-shadow: 0 0 0 4px rgba(240,195,106,0.12); }
+.quick-dot-done { background: #7ddc96; }
+.quick-dot-error { background: #ff7b72; }
+.quick-step-label { font-size: 13px; font-weight: 600; }
+.quick-step-detail { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.quick-result { display: grid; gap: 10px; margin-top: 10px; }
+.quick-video { width: min(360px, 100%); aspect-ratio: 9 / 16; background: #000; border-radius: 14px; border: 1px solid var(--border); }
+.quick-result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
