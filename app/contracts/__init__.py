@@ -20,6 +20,14 @@ from app.contracts.edl import (
     VideoSegment,
     VideoTrack,
 )
+from app.contracts.footage import (
+    FootageAnalysis,
+    FootageAnalyzeRequest,
+    FootageItem,
+    FootagePatch,
+    FootagePlanRequest,
+    PreviewData,
+)
 from app.contracts.lyrics import (
     LyricsDocument,
     LyricsFlags,
@@ -45,6 +53,7 @@ from app.contracts.render import (
     RenderSegment,
     RenderSubtitlesRef,
 )
+from app.contracts.style import FontItem, StylePreset, StylePresetCreate, SubtitleStyle
 from app.contracts.track import (
     EnergyCurvePoint,
     EnergyInfo,
@@ -71,6 +80,12 @@ __all__ = [
     "EnergyCurvePoint",
     "EnergyInfo",
     "FeaturesInfo",
+    "FontItem",
+    "FootageAnalysis",
+    "FootageAnalyzeRequest",
+    "FootageItem",
+    "FootagePatch",
+    "FootagePlanRequest",
     "Fragment",
     "GenreInfo",
     "Hook",
@@ -84,6 +99,7 @@ __all__ = [
     "ModelsInfo",
     "MomentAnalysis",
     "MoodInfo",
+    "PreviewData",
     "ProjectManifest",
     "ProjectSettings",
     "ProjectStatus",
@@ -98,7 +114,10 @@ __all__ = [
     "RenderSegment",
     "RenderSubtitlesRef",
     "Section",
+    "StylePreset",
+    "StylePresetCreate",
     "SubtitleEvent",
+    "SubtitleStyle",
     "Subtitles",
     "TrackAnalysis",
     "TrackAnalysisRef",

@@ -7,6 +7,15 @@ from app.assets.service import AssetNotFound, AssetValidationError
 from app.auth.google import OAuthError
 from app.drive.client import DriveAuthError, DriveError
 from app.drive.service import DriveNotConnected, DriveReauthRequired
+from app.footage.errors import (
+    EdlNotFound,
+    EdlValidationError,
+    FontNotFound,
+    FontValidationError,
+    FootageNotFound,
+    FootageValidationError,
+    StyleValidationError,
+)
 from app.jobs.service import JobNotFound, JobValidationError
 from app.lyrics.errors import LyricsFormatError, LyricsNotFound, LyricsValidationError
 from app.projects.service import ProjectCorruptError, ProjectNotFound, ProjectValidationError
@@ -97,3 +106,31 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(LyricsFormatError)
     async def _lyrics_format(_request: Request, exc: LyricsFormatError) -> JSONResponse:
         return _response(400, "invalid_lyrics_format", str(exc))
+
+    @app.exception_handler(FootageNotFound)
+    async def _footage_not_found(_request: Request, _exc: FootageNotFound) -> JSONResponse:
+        return _response(404, "footage_not_found", "Футаж не найден")
+
+    @app.exception_handler(FootageValidationError)
+    async def _footage_validation(_request: Request, exc: FootageValidationError) -> JSONResponse:
+        return _response(400, "invalid_footage", str(exc))
+
+    @app.exception_handler(EdlNotFound)
+    async def _edl_not_found(_request: Request, _exc: EdlNotFound) -> JSONResponse:
+        return _response(404, "edl_not_found", "EDL для этого трека ещё не собран")
+
+    @app.exception_handler(EdlValidationError)
+    async def _edl_validation(_request: Request, exc: EdlValidationError) -> JSONResponse:
+        return _response(400, "invalid_edl", str(exc))
+
+    @app.exception_handler(FontNotFound)
+    async def _font_not_found(_request: Request, _exc: FontNotFound) -> JSONResponse:
+        return _response(404, "font_not_found", "Шрифт не найден")
+
+    @app.exception_handler(FontValidationError)
+    async def _font_validation(_request: Request, exc: FontValidationError) -> JSONResponse:
+        return _response(400, "invalid_font", str(exc))
+
+    @app.exception_handler(StyleValidationError)
+    async def _style_validation(_request: Request, exc: StyleValidationError) -> JSONResponse:
+        return _response(400, "invalid_style", str(exc))

@@ -12,16 +12,23 @@ from app import __version__
 from app.api.asset_routes import router as asset_router
 from app.api.auth_routes import api_auth_router, auth_router
 from app.api.errors import register_exception_handlers
+from app.api.footage_routes import router as footage_router
 from app.api.job_routes import router as job_router
 from app.api.lyrics_routes import router as lyrics_router
 from app.api.project_routes import router as project_router
 from app.api.routes import router
+from app.api.style_routes import router as style_router
 from app.api.track_routes import router as track_router
 from app.auth.google import GoogleOAuthClient
 from app.config import Settings, get_settings
 from app.db.base import Database
 from app.db.migrate import run_migrations
 from app.drive.client import DriveClient, GoogleDriveClient
+from app.footage.handler import (
+    make_analyze_footage_handler,
+    make_plan_footage_handler,
+    make_preview_proxy_handler,
+)
 from app.jobs.runtime import JobRuntime
 from app.security.crypto import TokenCipher, load_or_create_key
 from app.tracks.handler import make_analyze_track_handler
@@ -60,7 +67,22 @@ def create_app(
                 cipher=cipher,
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,
-            )
+            ),
+            "analyze_footage": make_analyze_footage_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
+            "plan_footage": make_plan_footage_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
+            "preview_proxy": make_preview_proxy_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
         },
     )
 
@@ -100,6 +122,8 @@ def create_app(
     app.include_router(asset_router)
     app.include_router(track_router)
     app.include_router(lyrics_router)
+    app.include_router(footage_router)
+    app.include_router(style_router)
     app.include_router(job_router)
     app.dependency_overrides[get_settings] = lambda: app_settings
 

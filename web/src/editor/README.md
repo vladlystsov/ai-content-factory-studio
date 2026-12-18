@@ -56,17 +56,40 @@ seek/play и loop строки, правку текста, сдвиг ±10 мс 
 (включая enhanced LRC).
 
 Чего **пока нет**: эндпоинтов генерации LRC (Whisper/alignment, `/generate` возвращает 501),
-футажей, EDL, рендера и QA. Для них держите mock-данные и адаптер внутри `web/src/editor/`
-(например, `mock/` и `data/`), а в UI показывайте пометку «Демо-данные», чтобы моки не
+рендера и QA. Для них держите mock-данные и адаптер внутри `web/src/editor/`
+(например, `mock/` и `adapter/`), а в UI показывайте пометку «Демо-данные», чтобы моки не
 уехали в прод.
+
+## M4: Footage + Style + EDL (API уже есть)
+
+Вкладка **Footage** в инспекторе содержит storyboard/EDL: авто-план по битам BPM и
+субтитрам из LRC, пересборку с сохранением `locked`-сегментов, варианты/seed, просмотр
+сцен. Медиа-бин показывает видео-пул: загрузка, анализ, флаги «в избранное / исключить /
+зафиксировать». Вкладка **Style** — пресеты и шрифты: встроенные OFL-шрифты с проверкой
+кириллицы, загрузка TTF/OTF/WOFF, редактор стиля (safe zones, обводка, анимация,
+караоке) и сохранение своих пресетов. Превью 9:16 показывает события субтитров, а
+кнопка «Собрать proxy 540p» запускает fallback-генерацию proxy и использует
+`/api/assets/{id}/proxy`.
+
+Данные идут через `EditorDataSource` (`adapter/editorDataSource.ts`): live-клиент
+(`editorApi.ts`) или mock. Чтобы включить mock-режим, запустите Vite с
+`VITE_EDITOR_MOCK=1`; при этом на бэкенд не отправляются запросы, а в шапке горит
+бейдж «Демо-данные». Папка адаптера называется `adapter/`, а не `data/`, потому что
+`data/` в корневом `.gitignore` зарезервирована под локальный датасет.
 
 ## Карта файлов
 
 ```text
 web/src/editor/
-  EditorWorkspace.tsx  # точка входа (props: projectId, manifest, onClose, onManifest, onChanged?)
-  LrcStudio.tsx        # M3 LRC Studio (строки, play/seek, импорт/экспорт, флаги)
-  lyricsApi.ts         # типы и вызовы /api/tracks/{id}/lyrics*
-  editor.css           # стили редактора (.editor-*)
-  README.md            # эта памятка
+  EditorWorkspace.tsx   # точка входа (props: projectId, manifest, onClose, onManifest, onChanged?)
+  LrcStudio.tsx         # M3 LRC Studio (строки, play/seek, импорт/экспорт, флаги)
+  lyricsApi.ts          # типы и вызовы /api/tracks/{id}/lyrics*
+  MediaBin.tsx          # медиа-бин: аудио, видео-пул, анализ, флаги, шрифты
+  StoryboardPanel.tsx   # storyboard/EDL: авто-план, перегенерация, сцены
+  StylePanel.tsx        # Style & Fonts: пресеты, шрифты, редактор стиля
+  editorApi.ts          # M4 API-клиент: footage, EDL, preview, fonts, presets
+  adapter/              # EditorDataSource: live-адаптер и выбор mock/live
+  mock/editorMock.ts    # демо-данные для mock-режима
+  editor.css            # стили редактора (.editor-*)
+  README.md             # эта памятка
 ```

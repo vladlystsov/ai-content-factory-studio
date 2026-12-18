@@ -189,7 +189,7 @@ MVP-ограничение: это промо-редактор под верти
 
 Предложение `FootageItem`: `{ asset_id, name, stream_url, thumb_url, duration_sec, width,
 height, fps, analysis: { motion, brightness, color, faces, stability, tags }, favorite,
-excluded, locked }`. При реализации M4 форма будет добавлена в `app/contracts/`.
+excluded, locked }`. Форма добавлена в `app/contracts/footage.py`.
 
 ### 4.3 EDL / Preview / Render / QA (M4–M5)
 
@@ -199,6 +199,7 @@ excluded, locked }`. При реализации M4 форма будет доб
 | `PUT /api/tracks/{id}/edl` | сохранить EDL из таймлайна/storyboard | body: `EditDecisionList`; `{ edl, manifest }` |
 | `GET /api/tracks/{id}/preview/data` | данные для real-time preview | `{ edl, subtitle_events, proxy_urls, audio_url }` |
 | `POST /api/tracks/{id}/preview/proxy` | fallback proxy-рендер | `{ job: JobInfo, job_id }` |
+| `GET /api/assets/{id}/proxy` | streaming 540p proxy (fallback — исходный файл) | `video/mp4` или исходный MIME |
 | `POST /api/tracks/{id}/render` | рендер N вариантов | body: `{ variants?: number, seed?: number }`; `{ job, job_id }` |
 | `GET /api/renders/{id}/qa` | QA-отчёт варианта | `{ qa: QaReport, manifest: RenderManifest }` |
 
@@ -218,16 +219,17 @@ message? }]`, `llm_review`, `artifacts`. Статус отчёта соглас�
 `PromoPlan` (`app/contracts/promo.py`, пример — `DATA_MODEL.md §3.8`): `video_hook`,
 `post_caption`, `filming_idea`, `promo_strategy[]`, `moment_analysis`, `validation`.
 
-### 4.4 Fonts / Presets (M4, контракт ещё не создан)
+### 4.4 Fonts / Presets (M4, контракт реализован в `app/contracts/style.py`)
 
-| Метод и путь | Ответ (предложение) |
+| Метод и путь | Ответ (цель) |
 |---|---|
 | `GET /api/fonts` | `{ fonts: FontItem[] }`; `FontItem`: `{ id, family, style, weight, has_cyrillic, license, source, url }` |
-| `POST /api/fonts` | загрузка шрифта (multipart), проверка кириллицы/лицензии |
+| `POST /api/fonts` | загрузка шрифта (multipart), проверка кириллицы и формата |
+| `GET /api/fonts/{id}/file` | скачивание пользовательского шрифта по `url` |
 | `GET /api/presets` | `{ presets: StylePreset[] }`; `StylePreset`: `{ id, name, kind: "hook" \| "lyrics" \| "caption", config: SubtitleStyle }` |
 | `POST /api/presets` | создание пресета |
 
-`SubtitleStyle` (предложение до M4): `font_family`, `font_size`, `color`, `outline_color`,
+`SubtitleStyle` (`app/contracts/style.py`): `font_family`, `font_size`, `color`, `outline_color`,
 `outline_width`, `shadow`, `box`, `letter_spacing`, `safe_top` (по умолчанию 250),
 `safe_bottom` (350), `animation`, `karaoke`.
 
