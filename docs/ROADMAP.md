@@ -337,8 +337,12 @@
   шифрования, Ollama/LLM, Telegram; экспорт ZIP с логами, диагностикой и безопасными настройками.
 - Логи: `workspace/logs/acf.log` с ротацией; access-лог без query string и заголовков.
 - Упаковка MVP: `scripts/setup.ps1` / `setup.bat` (чистая машина), `scripts/run.ps1` / `run.bat` /
-  `run_app.py` (локальный сервер + браузер); `pywebview`/`PyInstaller` — следующий шаг.
-- Документация: `docs/INSTALL.md` (установка, настройки, лицензии), `docs/TROUBLESHOOTING.md`.
+  `run_app.py` (локальный сервер + браузер).
+- Desktop slice: `app/desktop.py` + `pywebview`/WebView2 окно (`-Window`), `scripts/build_windows.ps1`
+  и `packaging/acf_studio.spec` собирают Windows-бандл PyInstaller (`dist/ACF Studio/ACF Studio.exe`);
+  пути к `web/dist`, `skills`, `migrations`/`alembic.ini` работают и в frozen-режиме; smoke-test
+  собранного бандла на чистой копии папки прошёл (`/api/health`, UI, diagnostics, settings auth).
+- Документация: `docs/INSTALL.md` (установка, окно/бандл, настройки, лицензии), `docs/TROUBLESHOOTING.md`.
 
 ---
 

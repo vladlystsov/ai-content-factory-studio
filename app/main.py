@@ -4,7 +4,6 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,13 +34,14 @@ from app.footage.handler import (
     make_preview_proxy_handler,
 )
 from app.jobs.runtime import JobRuntime
+from app.paths import bundle_root
 from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
 from app.services.logs import setup_logging
 from app.services.settings_store import apply_overrides
 from app.tracks.handler import make_analyze_track_handler
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = bundle_root()
 WEB_DIST = ROOT_DIR / "web" / "dist"
 
 

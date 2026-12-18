@@ -271,7 +271,9 @@ def _caption(track: Track, hook: str, mood: str, genre: str) -> str:
 
 
 def _skills_root() -> Path:
-    return Path(__file__).resolve().parents[2] / "skills"
+    from app.paths import bundle_root
+
+    return bundle_root() / "skills"
 
 
 def _load_skill(name: str) -> dict[str, Any]:

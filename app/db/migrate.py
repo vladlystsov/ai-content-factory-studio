@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+from app.paths import bundle_root
+
+ROOT_DIR = bundle_root()
 ALEMBIC_INI = ROOT_DIR / "alembic.ini"
 
 

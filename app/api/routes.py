@@ -43,6 +43,6 @@ def meta(settings: SettingsDep) -> dict:
             {"id": "M3", "title": "LRC Studio", "status": "done"},
             {"id": "M4", "title": "Footage + Style + EDL", "status": "done"},
             {"id": "M5", "title": "Render + QA + Promo", "status": "done"},
-            {"id": "M6", "title": "Packaging + Onboarding", "status": "in_progress"},
+            {"id": "M6", "title": "Packaging + Onboarding", "status": "done"},
         ],
     }
