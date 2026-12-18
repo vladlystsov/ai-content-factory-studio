@@ -19,6 +19,7 @@ from app.footage.errors import (
 from app.jobs.service import JobNotFound, JobValidationError
 from app.lyrics.errors import LyricsFormatError, LyricsNotFound, LyricsValidationError
 from app.projects.service import ProjectCorruptError, ProjectNotFound, ProjectValidationError
+from app.render.errors import RenderNotFound, RenderValidationError
 from app.tracks.service import AnalysisNotFound, TrackNotFound, TrackValidationError
 
 
@@ -134,3 +135,11 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(StyleValidationError)
     async def _style_validation(_request: Request, exc: StyleValidationError) -> JSONResponse:
         return _response(400, "invalid_style", str(exc))
+
+    @app.exception_handler(RenderNotFound)
+    async def _render_not_found(_request: Request, _exc: RenderNotFound) -> JSONResponse:
+        return _response(404, "render_not_found", "Рендер не найден")
+
+    @app.exception_handler(RenderValidationError)
+    async def _render_validation(_request: Request, exc: RenderValidationError) -> JSONResponse:
+        return _response(400, "invalid_render", str(exc))

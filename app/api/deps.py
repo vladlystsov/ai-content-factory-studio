@@ -19,6 +19,7 @@ from app.footage.service import FootageService
 from app.jobs.runtime import JobRuntime
 from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
+from app.render.service import RenderService
 from app.security.crypto import TokenCipher
 from app.styles.service import StyleService
 from app.tracks.service import TrackService
@@ -175,6 +176,27 @@ def get_style_service(settings: SettingsDep) -> StyleService:
 
 
 StyleServiceDep = Annotated[StyleService, Depends(get_style_service)]
+
+
+def get_render_service(
+    settings: SettingsDep,
+    db: DbDep,
+    projects: ProjectServiceDep,
+    tracks: TrackServiceDep,
+    footage: FootageServiceDep,
+    runtime: JobRuntimeDep,
+) -> RenderService:
+    return RenderService(
+        db=db,
+        settings=settings,
+        projects=projects,
+        tracks=tracks,
+        footage=footage,
+        runtime=runtime,
+    )
+
+
+RenderServiceDep = Annotated[RenderService, Depends(get_render_service)]
 
 
 @dataclass(frozen=True)

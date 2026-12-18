@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     jobs_inline: bool = False
     job_poll_interval: float = Field(default=0.25, gt=0)
 
+    # M5 render / QA
+    render_encoder: str = Field(default="auto", validation_alias=_env("RENDER_ENCODER"))
+    qa_strict: bool = Field(default=False, validation_alias=_env("QA_STRICT"))
+
     @field_validator(
         "google_client_id",
         "google_client_secret",

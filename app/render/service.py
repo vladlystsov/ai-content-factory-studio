@@ -1,0 +1,579 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.contracts import (
+    EditDecisionList,
+    ProjectManifest,
+    QaReport,
+    QaStatus,
+    RenderAudioRef,
+    RenderManifest,
+    RenderRef,
+    RenderSegment,
+    RenderSubtitlesRef,
+)
+from app.db.models import Asset, Job, Project, Track, User, Workspace
+from app.footage.errors import EdlNotFound, EdlValidationError
+from app.footage.planner import compile_edl
+from app.footage.service import FootageService, edl_rel_path
+from app.jobs.runtime import JobRuntime
+from app.jobs.service import create_job
+from app.media.probe import probe_media
+from app.media.tools import find_ffmpeg_tool
+from app.projects.service import ProjectService, SyncOutcome
+from app.qa.service import evaluate_render
+from app.render.ass import build_ass
+from app.render.errors import RenderNotFound, RenderValidationError
+from app.tracks.service import TrackService
+
+ProgressCallback = Callable[[str, float], None]
+
+
+@dataclass
+class RenderVariantResult:
+    variant: int
+    video_path: str
+    manifest_path: str
+    qa_path: str
+    ass_path: str
+    manifest: RenderManifest
+    qa: QaReport
+
+
+@dataclass
+class RenderJobResult:
+    job_id: str
+    variants: list[RenderVariantResult]
+    manifest: ProjectManifest
+    sync: SyncOutcome | None = None
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _json_dumps(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
+def _ffmpeg_escape_filter_path(path: Path) -> str:
+    # ffmpeg filter args are picky on Windows paths (colon/backslash escaping).
+    raw = str(path.resolve()).replace("\\", "/")
+    raw = raw.replace(":", "\\:")
+    raw = raw.replace("'", "\\'")
+    return raw
+
+
+def _force_keyframes_expr(cuts_sec: list[float]) -> str:
+    # Keep keyframes on cuts; include a small epsilon to avoid float edge misses.
+    terms = [f"eq(t,{cut:.3f})" for cut in cuts_sec]
+    return "+".join(terms) if terms else "eq(t,0)"
+
+
+class RenderService:
+    def __init__(
+        self,
+        *,
+        db: Session,
+        settings: Settings,
+        projects: ProjectService,
+        tracks: TrackService,
+        footage: FootageService,
+        runtime: JobRuntime | None = None,
+    ) -> None:
+        self.db = db
+        self.settings = settings
+        self.projects = projects
+        self.tracks = tracks
+        self.footage = footage
+        self.runtime = runtime
+
+    # ------------------------------------------------------------------ paths
+    def _project_dir(self, user: User, project: Project) -> Path:
+        return self.projects.project_dir(user.id, project.id)
+
+    def renders_dir(self, project_dir: Path) -> Path:
+        return project_dir / "renders"
+
+    def job_dir(self, project_dir: Path, job_id: str) -> Path:
+        return self.renders_dir(project_dir) / job_id
+
+    def variant_prefix(self, variant: int) -> str:
+        return f"variant_{variant}"
+
+    # ------------------------------------------------------------------ jobs
+    def start_render(
+        self,
+        *,
+        workspace: Workspace,
+        track_id: str,
+        variants: int = 1,
+        seed: int | None = None,
+        qa_strict: bool | None = None,
+    ) -> Job:
+        if self.runtime is None:
+            raise RuntimeError("JobRuntime is not configured")
+        if variants < 1 or variants > 5:
+            raise RenderValidationError("Количество вариантов должно быть от 1 до 5")
+        track, project = self.tracks.get_track(workspace, track_id)
+        active = self.db.scalar(
+            select(Job)
+            .where(
+                Job.project_id == project.id,
+                Job.type == "render_video",
+                Job.status.in_(["queued", "running"]),
+            )
+            .order_by(Job.created_at.asc(), Job.id.asc())
+        )
+        if active is not None:
+            payload = dict(active.payload_json or {})
+            if str(payload.get("track_id") or "") == track.id:
+                return active
+        job = create_job(
+            self.db,
+            job_type="render_video",
+            project_id=project.id,
+            payload={
+                "track_id": track.id,
+                "variants": variants,
+                "seed": seed,
+                "qa_strict": bool(self.settings.qa_strict if qa_strict is None else qa_strict),
+            },
+        )
+        self.runtime.submit(job.id, job.type)
+        self.db.refresh(job)
+        return job
+
+    # ------------------------------------------------------------------ render
+    def _load_edl(self, project_dir: Path, track_id: str) -> EditDecisionList:
+        path = project_dir / edl_rel_path(track_id)
+        if not path.is_file():
+            raise EdlNotFound(track_id)
+        try:
+            edl = EditDecisionList.model_validate_json(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            raise EdlValidationError(f"EDL повреждён: {exc}") from exc
+        if edl.track_id != track_id:
+            raise EdlValidationError("EDL относится к другому треку")
+        return edl
+
+    def _resolve_asset_file(self, project: Project, asset_id: str) -> tuple[Asset, Path]:
+        asset = self.db.get(Asset, asset_id)
+        if asset is None or asset.project_id != project.id:
+            raise RenderValidationError(f"Ассет не найден в проекте: {asset_id}")
+        source = self.settings.workspace_root / asset.local_path
+        if not source.is_file():
+            cached = self.settings.workspace_root / "cache" / asset.sha256
+            if cached.is_file():
+                source = cached
+        if not source.is_file():
+            raise RenderValidationError(f"Локальный файл ассета отсутствует: {asset.original_name or asset_id}")
+        return asset, source
+
+    def _encoder_candidates(self) -> list[str]:
+        configured = (self.settings.render_encoder or "auto").strip().lower()
+        if configured == "cpu":
+            return ["libx264"]
+        if configured in {"h264_nvenc", "nvenc"}:
+            return ["h264_nvenc", "libx264"]
+        # auto: prefer NVENC, then CPU
+        return ["h264_nvenc", "libx264"]
+
+    def _build_filter_complex(
+        self,
+        *,
+        edl: EditDecisionList,
+        source_labels: dict[str, str],
+        ass_path: Path,
+    ) -> str:
+        width, height = edl.resolution
+        fps = edl.fps
+        parts: list[str] = []
+        concat_inputs: list[str] = []
+        for index, segment in enumerate(edl.video_tracks[0].segments):
+            label = source_labels[segment.asset_id]
+            out = f"v{index}"
+            # trim + timeline reset; scale/crop to target vertical frame
+            speed = segment.speed if segment.speed > 0 else 1.0
+            filters = [
+                f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
+                "setpts=PTS-STARTPTS",
+            ]
+            if abs(speed - 1.0) > 1e-3:
+                filters.append(f"setpts=PTS/{speed:.6f}")
+            filters.extend(
+                [
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                    f"crop={width}:{height}",
+                    "setsar=1",
+                    f"fps={fps}",
+                    f"format=yuv420p[{out}]",
+                ]
+            )
+            parts.append(",".join(filters))
+            concat_inputs.append(f"[{out}]")
+
+        n = len(concat_inputs)
+        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vcat]")
+        # Burn subtitles (ASS). Use a simple filename with cwd=out_dir to avoid Windows path escaping.
+        ass_name = ass_path.name.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        parts.append(f"[vcat]ass=filename='{ass_name}'[vout]")
+        return ";".join(parts)
+
+    def _build_audio_filter(self, edl: EditDecisionList) -> str:
+        ain = edl.audio.in_sec
+        aout = edl.audio.out_sec
+        fade_in = max(0.0, float(edl.audio.fade_in))
+        fade_out = max(0.0, float(edl.audio.fade_out))
+        fade_out_start = max(0.0, (aout - ain) - fade_out)
+        loudness = edl.audio.loudness_lufs
+        return (
+            f"[0:a]atrim=start={ain:.6f}:end={aout:.6f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade_in:.3f},"
+            f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.3f},"
+            f"loudnorm=I={loudness:.1f}:TP=-1.5:LRA=11[aout]"
+        )
+
+    def _run_ffmpeg(self, cmd: list[str], *, timeout_sec: int = 600, cwd: Path | None = None) -> None:
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+            cwd=str(cwd) if cwd is not None else None,
+        )
+        if completed.returncode != 0:
+            stderr = (completed.stderr or completed.stdout or "").strip()
+            tail = "\n".join(stderr.splitlines()[-20:])
+            raise RenderValidationError(f"FFmpeg завершился с ошибкой:\n{tail[:2000]}")
+
+    def _render_variant(
+        self,
+        *,
+        ffmpeg: Path,
+        project: Project,
+        edl: EditDecisionList,
+        compiled: dict[str, Any],
+        variant: int,
+        seed: int | None,
+        out_dir: Path,
+        project_dir: Path,
+    ) -> RenderVariantResult:
+        prefix = self.variant_prefix(variant)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ass_path = out_dir / f"{prefix}.ass"
+        video_tmp = out_dir / f"{prefix}.tmp.mp4"
+        video_path = out_dir / f"{prefix}.mp4"
+        manifest_path = out_dir / f"{prefix}.render_manifest.json"
+        qa_path = out_dir / f"{prefix}.qa_report.json"
+
+        # Subtitles
+        ass = build_ass(edl)
+        _atomic_write_text(ass_path, ass.text)
+
+        # Inputs: audio first as [0], then unique video assets in stable order.
+        audio_asset, audio_source = self._resolve_asset_file(project, edl.audio.asset_id)
+        audio_source = audio_source.resolve()
+        video_ids: list[str] = []
+        seen: set[str] = set()
+        for segment in edl.video_tracks[0].segments:
+            if segment.asset_id not in seen:
+                seen.add(segment.asset_id)
+                video_ids.append(segment.asset_id)
+        video_sources: dict[str, Path] = {}
+        for asset_id in video_ids:
+            _asset, source = self._resolve_asset_file(project, asset_id)
+            video_sources[asset_id] = source.resolve()
+
+        # ffmpeg input args
+        cmd: list[str] = [str(ffmpeg), "-y", "-v", "error", "-i", str(audio_source)]
+        source_labels: dict[str, str] = {}
+        for index, asset_id in enumerate(video_ids, start=1):
+            cmd.extend(["-i", str(video_sources[asset_id])])
+            source_labels[asset_id] = f"{index}:v"
+
+        filter_complex = self._build_filter_complex(
+            edl=edl, source_labels=source_labels, ass_path=ass_path
+        )
+        audio_filter = self._build_audio_filter(edl)
+        full_filter = filter_complex + ";" + audio_filter
+
+        cuts_sec = [float(value) for value in compiled["cuts_sec"]]
+        keyframes = _force_keyframes_expr(cuts_sec)
+
+        last_error: Exception | None = None
+        for encoder in self._encoder_candidates():
+            enc_cmd = list(cmd)
+            enc_cmd.extend(
+                [
+                    "-filter_complex",
+                    full_filter,
+                    "-map",
+                    "[vout]",
+                    "-map",
+                    "[aout]",
+                    "-r",
+                    str(edl.fps),
+                    "-c:v",
+                    encoder,
+                ]
+            )
+            if encoder == "h264_nvenc":
+                enc_cmd.extend(["-preset", "p4", "-cq", "23"])
+            else:
+                enc_cmd.extend(["-preset", "medium", "-crf", "20"])
+            enc_cmd.extend(
+                [
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-movflags",
+                    "+faststart",
+                    "-force_key_frames",
+                    f"expr:{keyframes}",
+                    "-t",
+                    f"{edl.duration_sec:.6f}",
+                    str(video_tmp),
+                ]
+            )
+            try:
+                self._run_ffmpeg(enc_cmd, cwd=out_dir)
+                if not video_tmp.is_file() or video_tmp.stat().st_size == 0:
+                    raise RenderValidationError("FFmpeg не создал выходной файл")
+                os.replace(video_tmp, video_path)
+                chosen_encoder = encoder
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                video_tmp.unlink(missing_ok=True)
+                if encoder != "libx264":
+                    continue
+                raise
+        else:
+            raise RenderValidationError(f"Не удалось выполнить рендер: {last_error}")
+
+        probe = probe_media(video_path, self.settings, kind="video")
+        render_manifest = RenderManifest(
+            job_id=str(uuid.uuid4()),  # stable per variant file; caller may override with job id
+            variant=variant,
+            fps=edl.fps,
+            resolution=edl.resolution,
+            duration_frames=int(compiled["duration_frames"]),
+            duration_sec=float(compiled["duration_sec"]),
+            encoder=chosen_encoder,
+            cuts_frames=[int(v) for v in compiled["cuts_frames"]],
+            cuts_sec=[float(v) for v in compiled["cuts_sec"]],
+            segments=[
+                RenderSegment(
+                    index=int(item["index"]),
+                    asset_id=str(item["asset_id"]),
+                    in_sec=float(item["in_sec"]),
+                    out_sec=float(item["out_sec"]),
+                    frames=int(item["frames"]),
+                    timeline_start_frame=int(item["timeline_start_frame"]),
+                    timeline_end_frame=int(item["timeline_end_frame"]),
+                )
+                for item in compiled["segments"]
+            ],
+            audio=RenderAudioRef(
+                asset_id=edl.audio.asset_id,
+                in_sec=edl.audio.in_sec,
+                out_sec=edl.audio.out_sec,
+            ),
+            subtitles=RenderSubtitlesRef(ass_sha256=None),
+            models={"renderer": "ffmpeg", "encoder": chosen_encoder},
+        )
+        qa = evaluate_render(
+            edl=edl,
+            manifest=render_manifest,
+            probe=probe,
+            ffmpeg=ffmpeg,
+            video_path=video_path,
+            settings=self.settings,
+        )
+
+        _atomic_write_text(manifest_path, _json_dumps(render_manifest.model_dump(mode="json", by_alias=True)))
+        _atomic_write_text(qa_path, _json_dumps(qa.model_dump(mode="json")))
+
+        rel_video = video_path.relative_to(project_dir).as_posix()
+        rel_manifest = manifest_path.relative_to(project_dir).as_posix()
+        rel_qa = qa_path.relative_to(project_dir).as_posix()
+        rel_ass = ass_path.relative_to(project_dir).as_posix()
+        return RenderVariantResult(
+            variant=variant,
+            video_path=rel_video,
+            manifest_path=rel_manifest,
+            qa_path=rel_qa,
+            ass_path=rel_ass,
+            manifest=render_manifest,
+            qa=qa,
+        )
+
+    def run_render(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        project: Project,
+        track: Track,
+        job_id: str,
+        variants: int = 1,
+        seed: int | None = None,
+        qa_strict: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
+        ffmpeg = find_ffmpeg_tool("ffmpeg", self.settings.ffmpeg_path)
+        if ffmpeg is None:
+            raise RenderValidationError("FFmpeg не найден. Установите FFmpeg или укажите ACF_FFMPEG_PATH")
+
+        project_dir = self._project_dir(user, project)
+        edl = self._load_edl(project_dir, track.id)
+        compile_edl(edl)
+        out_dir = self.job_dir(project_dir, job_id)
+
+        results: list[RenderVariantResult] = []
+        for index in range(variants):
+            variant = index + 1
+            if progress is not None:
+                progress(f"rendering variant {variant}/{variants}", 0.05 + (index / max(1, variants)) * 0.8)
+            variant_edl = edl
+            variant_seed = seed if seed is None else seed + index
+            if variant_seed is not None and variant_seed != edl.seed:
+                # Keep EDL deterministic but record requested variant seed in manifest metadata.
+                variant_edl = edl.model_copy(update={"seed": variant_seed})
+            result = self._render_variant(
+                ffmpeg=ffmpeg,
+                project=project,
+                edl=variant_edl,
+                compiled=compile_edl(variant_edl),
+                variant=variant,
+                seed=variant_seed,
+                out_dir=out_dir,
+                project_dir=project_dir,
+            )
+            # Bind manifest/QA to actual render job id for traceability.
+            result.manifest = result.manifest.model_copy(update={"job_id": job_id})
+            result.qa = result.qa.model_copy(update={"job_id": job_id})
+            _atomic_write_text(project_dir / result.manifest_path, _json_dumps(result.manifest.model_dump(mode="json", by_alias=True)))
+            _atomic_write_text(project_dir / result.qa_path, _json_dumps(result.qa.model_dump(mode="json")))
+            results.append(result)
+
+        # Update project manifest with render refs (append).
+        if progress is not None:
+            progress("updating manifest", 0.92)
+
+        def _mutate(current: ProjectManifest) -> bool:
+            existing = list(current.renders)
+            for item in results:
+                ref = RenderRef(
+                    job_id=job_id,
+                    path=item.manifest_path,
+                    variant=item.variant,
+                    qa_status=item.qa.status,
+                    video_path=item.video_path,
+                )
+                existing = [r for r in existing if not (r.job_id == job_id and r.variant == item.variant)]
+                existing.append(ref)
+            current.renders = existing
+            return True
+
+        outcome, manifest = self.projects.mutate_manifest(
+            user=user,
+            workspace=workspace,
+            project=project,
+            mutate=_mutate,
+            sync=True,
+        )
+
+        qa_failed = any(item.qa.status == QaStatus.FAIL for item in results)
+        status = "failed" if (qa_strict and qa_failed) else "done"
+        return {
+            "job_id": job_id,
+            "track_id": track.id,
+            "status": status,
+            "qa_strict": qa_strict,
+            "variants": [
+                {
+                    "variant": item.variant,
+                    "video_path": item.video_path,
+                    "manifest_path": item.manifest_path,
+                    "qa_path": item.qa_path,
+                    "ass_path": item.ass_path,
+                    "qa_status": item.qa.status.value,
+                    "qa_score": item.qa.score,
+                }
+                for item in results
+            ],
+            "manifest": manifest.model_dump(mode="json"),
+            "sync": outcome.to_dict() if outcome is not None else None,
+        }
+
+    # ------------------------------------------------------------------ queries
+    def _resolve_render_job(self, workspace: Workspace, job_id: str) -> tuple[Job, Project]:
+        job = self.db.get(Job, job_id)
+        if job is None:
+            raise RenderNotFound(job_id)
+        project = self.db.get(Project, job.project_id)
+        if project is None or project.deleted_at is not None or project.workspace_id != workspace.id:
+            raise RenderNotFound(job_id)
+        return job, project
+
+    def get_render_report(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+    ) -> dict[str, Any]:
+        _job, project = self._resolve_render_job(workspace, job_id)
+        project_dir = self._project_dir(user, project)
+        prefix = self.variant_prefix(variant)
+        manifest_path = project_dir / "renders" / job_id / f"{prefix}.render_manifest.json"
+        qa_path = project_dir / "renders" / job_id / f"{prefix}.qa_report.json"
+        if not manifest_path.is_file() or not qa_path.is_file():
+            raise RenderNotFound(f"{job_id} variant {variant}")
+        manifest = RenderManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+        qa = QaReport.model_validate_json(qa_path.read_text(encoding="utf-8"))
+        video_path = project_dir / "renders" / job_id / f"{prefix}.mp4"
+        return {
+            "job_id": job_id,
+            "variant": variant,
+            "manifest": manifest.model_dump(mode="json", by_alias=True),
+            "qa": qa.model_dump(mode="json"),
+            "video_url": f"/api/renders/{job_id}/file?variant={variant}" if video_path.is_file() else None,
+        }
+
+    def get_render_file_path(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+    ) -> Path:
+        _job, project = self._resolve_render_job(workspace, job_id)
+        project_dir = self._project_dir(user, project)
+        path = project_dir / "renders" / job_id / f"{self.variant_prefix(variant)}.mp4"
+        if not path.is_file():
+            raise RenderNotFound(f"{job_id} variant {variant}")
+        return path
