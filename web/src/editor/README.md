@@ -44,21 +44,29 @@ npm run build   # tsc --noEmit + vite build
 
 Вход: «Продолжить в локальном режиме» → создать/открыть проект → «Открыть редактор (Pro)».
 
-## Пока нет API для M3–M5
+## M3: LRC Studio (API уже есть)
 
-Бэкенд для LRC, футажей, EDL, рендера и QA ещё не реализован. Чтобы не блокироваться:
+LRC-эндпоинты бэкенда (`GET/PUT /api/tracks/{id}/lyrics`, `/import`, `/export`,
+`/validate`, `/generate` stub) уже доступны и подключены в `LrcStudio.tsx` через
+`lyricsApi.ts` без изменений в общем `web/src/api.ts`.
 
-1. Держите mock-данные и адаптер внутри `web/src/editor/` (например, `mock/` и
-   `data/`), типы — по контрактам из `docs/EDITOR_UI_CONTRACT.md` и `docs/DATA_MODEL.md`.
-2. В mock-режиме показывайте в UI пометку «Демо-данные», чтобы моки не уехали в прод.
-3. Когда эндпоинт появится, замените mock на вызов из `web/src/api.ts` (или добавьте
-   функцию в `api.ts` отдельным PR).
+В инспекторе вкладка **Lyrics** умеет: список строк, выбор/подсветку активной строки,
+seek/play и loop строки, правку текста, сдвиг ±10 мс (кнопки и `[`/`]`), добавление
+строки, `Ctrl+S`, проверку флагов, импорт `.lrc/.srt/.txt` и экспорт `.lrc/.srt/.ass`
+(включая enhanced LRC).
+
+Чего **пока нет**: эндпоинтов генерации LRC (Whisper/alignment, `/generate` возвращает 501),
+футажей, EDL, рендера и QA. Для них держите mock-данные и адаптер внутри `web/src/editor/`
+(например, `mock/` и `data/`), а в UI показывайте пометку «Демо-данные», чтобы моки не
+уехали в прод.
 
 ## Карта файлов
 
 ```text
 web/src/editor/
   EditorWorkspace.tsx  # точка входа (props: projectId, manifest, onClose, onManifest, onChanged?)
+  LrcStudio.tsx        # M3 LRC Studio (строки, play/seek, импорт/экспорт, флаги)
+  lyricsApi.ts         # типы и вызовы /api/tracks/{id}/lyrics*
   editor.css           # стили редактора (.editor-*)
   README.md            # эта памятка
 ```

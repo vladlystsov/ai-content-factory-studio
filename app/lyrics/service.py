@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from app.config import Settings
+from app.contracts import LyricsDocument, LyricsFlags, ProjectManifest
+from app.contracts.project import LyricsRef
+from app.db.models import Project, Track, User, Workspace
+from app.lyrics.errors import LyricsNotFound, LyricsValidationError
+from app.lyrics.formats import (
+    format_ass,
+    format_srt,
+    issues_from_flags,
+    normalize_document,
+    parse_import,
+    to_lrc_document,
+)
+from app.lyrics.lrc import format_lrc
+from app.projects.service import ProjectService, SyncOutcome
+from app.tracks.service import TrackService
+
+MAX_LYRICS_IMPORT_BYTES = 2 * 1024 * 1024
+
+
+def lyrics_json_rel_path(track_id: str) -> str:
+    return f"lyrics/{track_id}/lyrics.json"
+
+
+def lyrics_lrc_rel_path(track_id: str) -> str:
+    return f"lyrics/{track_id}/lyrics.lrc"
+
+
+@dataclass
+class LyricsBundle:
+    document: LyricsDocument
+    lrc: str
+    path: str
+    manifest: ProjectManifest
+    sync: SyncOutcome | None = None
+
+
+class LyricsService:
+    """File-backed lyrics storage with a pointer in project.json.
+
+    `lyrics/<track_id>/lyrics.json` is the portable source of truth for a track,
+    `lyrics.lrc` is the derived interchange copy, and `project.json` stores the
+    active track's `LyricsRef`.
+    """
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        projects: ProjectService,
+        tracks: TrackService,
+    ) -> None:
+        self.settings = settings
+        self.projects = projects
+        self.tracks = tracks
+
+    # ------------------------------------------------------------------ paths
+    def _project_dir(self, user: User, project: Project) -> Path:
+        return self.projects.project_dir(user.id, project.id)
+
+    def _json_path(self, project_dir: Path, track_id: str) -> Path:
+        return project_dir / lyrics_json_rel_path(track_id)
+
+    def _lrc_path(self, project_dir: Path, track_id: str) -> Path:
+        return project_dir / lyrics_lrc_rel_path(track_id)
+
+    # ------------------------------------------------------------------ io
+    def _read_document(self, project_dir: Path, track_id: str) -> LyricsDocument | None:
+        path = self._json_path(project_dir, track_id)
+        if not path.is_file():
+            return None
+        try:
+            document = LyricsDocument.model_validate_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValidationError) as exc:
+            raise LyricsValidationError(f"Файл lyrics.json повреждён: {exc}") from exc
+        if document.track_id != track_id:
+            raise LyricsValidationError("lyrics.json относится к другому треку")
+        return document
+
+    @staticmethod
+    def _atomic_write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _write_document(
+        self,
+        project_dir: Path,
+        track: Track,
+        document: LyricsDocument,
+        *,
+        existing: LyricsDocument | None,
+    ) -> str:
+        json_path = self._json_path(project_dir, track.id)
+        lrc_path = self._lrc_path(project_dir, track.id)
+        if existing is not None and json_path.is_file():
+            shutil.copy2(json_path, json_path.parent / f"lyrics.v{existing.version}.json")
+        lrc_text = format_lrc(
+            to_lrc_document(
+                document,
+                metadata={"ti": track.title, "ar": track.artist},
+            )
+        )
+        self._atomic_write(
+            json_path,
+            document.model_dump_json(indent=2) + "\n",
+        )
+        self._atomic_write(lrc_path, lrc_text)
+        return lrc_text
+
+    def _write_lrc_only(self, project_dir: Path, track: Track, document: LyricsDocument) -> str:
+        lrc_text = format_lrc(
+            to_lrc_document(
+                document,
+                metadata={"ti": track.title, "ar": track.artist},
+            )
+        )
+        self._atomic_write(self._lrc_path(project_dir, track.id), lrc_text)
+        return lrc_text
+
+    # ------------------------------------------------------------------ query
+    def get(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+    ) -> LyricsBundle:
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self._project_dir(user, project)
+        document = self._read_document(project_dir, track.id)
+        if document is None:
+            raise LyricsNotFound(track_id)
+        lrc_path = self._lrc_path(project_dir, track.id)
+        if lrc_path.is_file():
+            lrc_text = lrc_path.read_text(encoding="utf-8")
+        else:
+            lrc_text = self._write_lrc_only(project_dir, track, document)
+        manifest = self.tracks.get_manifest(user.id, project.id)
+        return LyricsBundle(
+            document=document,
+            lrc=lrc_text,
+            path=lyrics_json_rel_path(track.id),
+            manifest=manifest,
+        )
+
+    # ------------------------------------------------------------------ mutate
+    def save(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        document: LyricsDocument,
+        sync: bool = True,
+    ) -> LyricsBundle:
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self._project_dir(user, project)
+        existing = self._read_document(project_dir, track.id)
+        normalized = normalize_document(
+            document,
+            track_id=track.id,
+            existing=existing,
+            bump_version=True,
+        )
+        lrc_text = self._write_document(
+            project_dir,
+            track,
+            normalized,
+            existing=existing,
+        )
+        manifest, outcome = self._update_manifest(
+            user=user,
+            workspace=workspace,
+            project=project,
+            track=track,
+            document=normalized,
+            sync=sync,
+        )
+        return LyricsBundle(
+            document=normalized,
+            lrc=lrc_text,
+            path=lyrics_json_rel_path(track.id),
+            manifest=manifest,
+            sync=outcome,
+        )
+
+    def import_bytes(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        filename: str,
+        data: bytes,
+        sync: bool = True,
+    ) -> LyricsBundle:
+        track, _project = self.tracks.get_track(workspace, track_id)
+        if len(data) > MAX_LYRICS_IMPORT_BYTES:
+            raise LyricsValidationError(
+                f"Файл текста слишком большой (максимум {MAX_LYRICS_IMPORT_BYTES // 1024} КБ)"
+            )
+        document = parse_import(
+            filename,
+            data,
+            track_id=track.id,
+            duration_sec=track.duration_sec,
+            language=track.language or "ru",
+        )
+        return self.save(
+            user=user,
+            workspace=workspace,
+            track_id=track_id,
+            document=document,
+            sync=sync,
+        )
+
+    def _update_manifest(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        project: Project,
+        track: Track,
+        document: LyricsDocument,
+        sync: bool,
+    ) -> tuple[ProjectManifest, SyncOutcome | None]:
+        ref = LyricsRef(
+            document_id=document.document_id,
+            path=lyrics_json_rel_path(track.id),
+            lrc_path=lyrics_lrc_rel_path(track.id),
+            version=document.version,
+        )
+        manifest = self.tracks.get_manifest(user.id, project.id)
+        is_active = (
+            manifest.track is None
+            or manifest.track.asset_id == track.asset_id
+            or (manifest.analysis is not None and manifest.analysis.track_id == track.id)
+        )
+        if not is_active:
+            return manifest, None
+
+        def _mutate(current: ProjectManifest) -> bool:
+            current.lyrics = ref
+            return True
+
+        outcome, manifest = self.projects.mutate_manifest(
+            user=user,
+            workspace=workspace,
+            project=project,
+            mutate=_mutate,
+            sync=sync,
+        )
+        return manifest, outcome
+
+    # ------------------------------------------------------------------ export / validate
+    def export(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        fmt: str,
+        enhanced: bool = False,
+    ) -> tuple[str, str, str]:
+        track, _project = self.tracks.get_track(workspace, track_id)
+        bundle = self.get(user=user, workspace=workspace, track_id=track_id)
+        document = bundle.document
+        filename_stub = f"lyrics-{track.id[:8]}"
+        if fmt == "lrc":
+            lrc_document = to_lrc_document(
+                document,
+                metadata={"ti": track.title, "ar": track.artist},
+            )
+            return (
+                format_lrc(lrc_document, enhanced=enhanced),
+                "text/plain; charset=utf-8",
+                f"{filename_stub}.lrc",
+            )
+        if fmt == "srt":
+            return format_srt(document), "text/plain; charset=utf-8", f"{filename_stub}.srt"
+        if fmt == "ass":
+            return format_ass(document), "text/x-ssa; charset=utf-8", f"{filename_stub}.ass"
+        raise LyricsValidationError(f"Неизвестный формат экспорта: {fmt}")
+
+    def validate(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        document: LyricsDocument,
+    ) -> tuple[LyricsDocument, LyricsFlags, list[dict[str, Any]]]:
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self._project_dir(user, project)
+        existing = self._read_document(project_dir, track.id)
+        normalized = normalize_document(
+            document,
+            track_id=track.id,
+            existing=existing,
+            bump_version=False,
+        )
+        return normalized, normalized.flags, issues_from_flags(normalized.flags)

@@ -13,6 +13,7 @@ from app.api.asset_routes import router as asset_router
 from app.api.auth_routes import api_auth_router, auth_router
 from app.api.errors import register_exception_handlers
 from app.api.job_routes import router as job_router
+from app.api.lyrics_routes import router as lyrics_router
 from app.api.project_routes import router as project_router
 from app.api.routes import router
 from app.api.track_routes import router as track_router
@@ -98,6 +99,7 @@ def create_app(
     app.include_router(project_router)
     app.include_router(asset_router)
     app.include_router(track_router)
+    app.include_router(lyrics_router)
     app.include_router(job_router)
     app.dependency_overrides[get_settings] = lambda: app_settings
 

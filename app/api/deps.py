@@ -16,6 +16,7 @@ from app.db.models import User, UserSession, Workspace
 from app.drive.client import DriveClient
 from app.drive.service import DriveService
 from app.jobs.runtime import JobRuntime
+from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
 from app.security.crypto import TokenCipher
 from app.tracks.service import TrackService
@@ -135,6 +136,17 @@ def get_track_service(
 
 
 TrackServiceDep = Annotated[TrackService, Depends(get_track_service)]
+
+
+def get_lyrics_service(
+    settings: SettingsDep,
+    projects: ProjectServiceDep,
+    tracks: TrackServiceDep,
+) -> LyricsService:
+    return LyricsService(settings=settings, projects=projects, tracks=tracks)
+
+
+LyricsServiceDep = Annotated[LyricsService, Depends(get_lyrics_service)]
 
 
 @dataclass(frozen=True)
