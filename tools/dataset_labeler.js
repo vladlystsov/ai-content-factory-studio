@@ -3,24 +3,41 @@
 
 const LABELER_VERSION = "1.0";
 const GENRES = ["trap", "hip-hop", "drill", "r&b", "pop", "rock", "electronic", "lo-fi"];
-const MOODS = [
-  "dark",
-  "energetic",
-  "calm",
-  "happy",
-  "sad",
-  "aggressive",
-  "neutral",
-  "dreamy",
-  "melodic",
-  "atmospheric",
-  "romantic",
-  "uplifting",
-  "melancholic",
-  "hard",
-  "chill",
-  "epic",
-];
+const MOODS = ["dark", "energetic", "calm", "happy", "sad", "aggressive", "neutral"];
+// Keep in sync with app/analysis/classify.py (GENRE_ALIASES / MOOD_ALIASES).
+const GENRE_ALIASES = {
+  necro: "trap",
+  "witch house": "electronic",
+  "witch-house": "electronic",
+  witchhouse: "electronic",
+  "hip hop": "hip-hop",
+  hiphop: "hip-hop",
+  rnb: "r&b",
+  "r'n'b": "r&b",
+  lofi: "lo-fi",
+  "lo fi": "lo-fi",
+};
+const MOOD_ALIASES = {
+  melancholic: "sad",
+  melancholy: "sad",
+  dreamy: "calm",
+  atmospheric: "calm",
+  ambient: "calm",
+  chill: "calm",
+  chilled: "calm",
+  melodic: "calm",
+  romantic: "calm",
+  epic: "energetic",
+  uplifting: "happy",
+  cheerful: "happy",
+  bright: "happy",
+  hard: "aggressive",
+  "hard-hitting": "aggressive",
+  angry: "aggressive",
+  intense: "aggressive",
+  moody: "dark",
+  tense: "dark",
+};
 const KEY_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const AUDIO_EXTENSIONS = [".wav", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif"];
 
@@ -179,7 +196,19 @@ function autoId() {
 }
 
 function normalizeTag(value) {
-  return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return String(value || "").trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
+}
+
+function normalizeGenre(value) {
+  const key = normalizeTag(value);
+  const mapped = GENRE_ALIASES[key] || key;
+  return GENRES.includes(mapped) ? mapped : "";
+}
+
+function normalizeMood(value) {
+  const key = normalizeTag(value);
+  const mapped = MOOD_ALIASES[key] || key;
+  return MOODS.includes(mapped) ? mapped : "";
 }
 
 function numOrNull(value) {
@@ -255,7 +284,7 @@ function initSelects() {
 
 function getGenre() {
   if (genreSelect.value === "__other__") {
-    return normalizeTag(genreCustomInput.value);
+    return normalizeGenre(genreCustomInput.value);
   }
   return normalizeTag(genreSelect.value);
 }
@@ -271,6 +300,7 @@ function renderMoodChips() {
   for (const mood of state.moods) {
     if (!all.includes(mood)) all.push(mood);
   }
+  // All ticked/available moods come from the canonical MOODS list (aliases mapped on load/save).
   for (const mood of all) {
     const label = document.createElement("label");
     label.className = "chip";
@@ -311,8 +341,13 @@ function renderPrimaryOptions() {
 }
 
 function addCustomMood() {
-  const mood = normalizeTag(moodCustomInput.value);
-  if (!mood) return;
+  const raw = normalizeTag(moodCustomInput.value);
+  if (!raw) return;
+  const mood = normalizeMood(raw);
+  if (!mood) {
+    showToast(`Настроение «${raw}» вне таксономии E2: ${MOODS.join(", ")}.`, "error");
+    return;
+  }
   state.moods.add(mood);
   if (!state.primaryMood) state.primaryMood = mood;
   moodCustomInput.value = "";

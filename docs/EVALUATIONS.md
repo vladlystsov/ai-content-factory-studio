@@ -135,10 +135,41 @@ python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifie
 Результаты и решение `A / B / A+B` вносятся сюда после прогона. До этого UI показывает confidence
 эвристики, предупреждает при confidence < 0.5 и разрешает ручную правку жанра/настроения.
 
-### Решение
-Предварительно (до завершения E2): `heuristic-v1` как offline fallback и временный default; выбор
-`A / B / A+B` — после прогона на реальном датасете.  
-В MVP в любом случае показываем confidence и разрешаем ручную правку.
+### Результаты прогона (2026-12-18, реальный датасет, каноническая таксономия)
+
+**Датасет:** `data/dataset_ready/dataset.e2.json` — 63 трека, 132.9 мин аудио (71.9–263.7 с, median 118 с), 60 mp3 / 2 m4a / 1 wav (IEEE-float, декодирование через FFmpeg-fallback), 311.8 MB. Дублей SHA-256 нет. Категории: release 33, first_vocal 15, beats 15. Язык: ru 48, instrumental 15. `labelers: null` у всех записей (разметка одним проходом, без независимого второго слушателя).
+
+**Нормализация таксономии (2026-12-18):** выбран маппинг legacy-меток в канонические `GENRE_LABELS` / `MOOD_LABELS` (без расширения классов):
+- жанры: `necro -> trap`, `witch house -> electronic`;
+- mood: `melancholic -> sad`, `epic -> energetic`, `hard -> aggressive`, `atmospheric/dreamy/chill/melodic/romantic -> calm`, `uplifting -> happy`;
+- единый источник правил — `GENRE_ALIASES` / `MOOD_ALIASES` в `app/analysis/classify.py`; харнесс нормализует и валидирует метки при загрузке, labeler показывает только 7 канонических mood и маппит алиасы (списки синхронизированы с `tools/dataset_labeler.js`); локальный `dataset.json`/`dataset.e2.json`/`tracks/*.json` переписаны в канонические метки (бэкап `backup_pre_taxonomy/`).
+- распределение после нормализации: жанры trap 28, electronic 13, hip-hop 6, rock 5, r&b 5, pop 5, lo-fi 1, **drill 0**; mood sad 22, energetic 17, calm 12, dark 6, aggressive 5, neutral 1, **happy 0**. Дисбаланс остаётся.
+
+**Результаты (каноническая таксономия; CLAP-предсказания старого прогона rescored без изменения модели, heuristic пересчитан заново):**
+
+| Классификатор / срез | Genre top-1 | Genre top-3 | Genre macro-F1 | Genre ECE | Mood top-1 | Mood macro-F1 | Mood ECE | Latency mean/p50/p90 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| heuristic (63) | 0.1587 | 0.3810 | 0.0778 | 0.467 | 0.2063 | 0.0652 | 0.128 | 401 / 375 / 501 |
+| CLAP (63, rescored) | 0.2222 | 0.5873 | 0.2296 | 0.187 | 0.1429 | 0.1087 | 0.333 | 15141 / 13597 / 18453* |
+
+\* CLAP latency снята в исходном прогоне до оптимизации DSP; нужен перезамер с ML-venv.
+
+Наблюдения:
+- **heuristic**: жанр почти всегда `hip-hop/trap/pop/electronic` (28/21/7/7), пропускает rock/r&b/lo-fi/drill; основная путаница `trap -> hip-hop`. Mood перекошен в `energetic/happy` (40/21), `sad/calm/dark/aggressive/neutral` не ловятся. После нормализации mood macro-F1 вырос 0.0315 -> 0.0652 (sad стало 22 поддержки), top-1 не изменился. Калибровка genre плохая (conf >=0.5: acc 0.114 при mean conf 0.784; conf <0.5: acc 0.179 при 0.347).
+- **CLAP (laion-clap, `630k-audioset-best.pt`, CC0-1.0, CPU)**: жанр заметно лучше heuristic (top-3 0.5873 vs 0.3810, macro-F1 0.2296 vs 0.0778), но всё ещё **ниже порога 0.75**. Путает `trap <-> hip-hop` (hip-hop предсказан 32 раза при поддержке 6), rock распознаёт точнее (precision 1.0 / recall 0.4). Mood после нормализации: top-1 0.1429, macro-F1 0.1087 (выше heuristic по macro-F1, но ниже по top-1), сильный перекос в `happy` (24 предсказания при поддержке 0), ECE 0.333 — confidence слабо информативен.
+- **Latency**: добавлена опциональная numpy-векторизация DSP-фич (`app/analysis/features.py`) с сохранением pure-Python fallback (расхождение агрегатов ~1e-11). На 120-секундном треке анализ ускорился с ~2.9 с до ~0.39 с; средняя latency heuristic на датасете **401 ms/трек** (критерий <=2 с/трек выполнен). Без numpy fallback остаётся медленным (~14 с/трек); для production-порога стоит добавить numpy в базовые зависимости или считать анализ в фоне (как сейчас).
+- Критерий E2 по качеству (`top-3 >= 0.75`, уверенная калибровка) **не выполнен** ни одним кандидатом.
+
+Артефакты: `docs/evaluations/e2/e2_heuristic_full.json`, `docs/evaluations/e2/e2_clap_full.json`, `docs/evaluations/e2/smoke_heuristic.json`; ad-hoc анализ: `scripts/analyze_e2_results.py`.
+
+### Решение и следующие шаги
+`heuristic-v1` остаётся **только** временным offline fallback/default (чтобы пайплайн не падал без ML-зависимостей), но по метрикам E2 **не проходит** критерий качества. Финальный выбор `A / B / A+B` отложен.
+
+Следующие шаги:
+1. **Добалансировать датасет**: добор через `scripts/fetch_jamendo_dataset.py` (бакеты под drill/lo-fi, sad/calm/dark/aggressive/neutral/happy; NC/ND-лицензии отфильтровываются, ключ только в env `JAMENDO_CLIENT_ID` — локально не задан, загрузка не выполнялась) + свои/разрешённые треки для RU trap/drill через labeler; добавить второго разметчика/adjudication.
+2. **Улучшить CLAP**: убрать пересечение промптов `trap`/`hip-hop` (в `trap`-промпте есть «hip hop»), перейти на ансамбль нескольких промптов на класс (усреднение эмбеддингов) и сбалансированные priors/температуру; отдельно проверить, не тянет ли `happy`-промпт все bright-треки. После этого перезапустить CLAP в ML-venv и заново снять latency.
+3. **Permissive ONNX-кандидат**: отдельный специализированный классификатор с аудитом лицензии кода и весов (без AGPL/NC), сравнить с CLAP по top-3/macro-F1/ECE/CPU.
+4. **Гибрид**: CLAP для жанра + эвристические признаки (BPM/percussiveness/brightness/key/energy) для mood или калиброванная комбинация скоров; проверять только на отложенном/расширенном датасете, чтобы не переобучиться на 63 трека.
 
 ---
 
@@ -243,7 +274,7 @@ python scripts/evaluate_genre_mood.py --dataset path/to/dataset.json --classifie
 | Эксперимент | Статус | Решение | Дата |
 |---|---|---|---|
 | E1 Alignment | запланирован | — | — |
-| E2 Genre/mood | в работе (харнесс + heuristic baseline; реальный датасет и CLAP не прогнаны) | временно `heuristic-v1`, выбор A/B/A+B отложен | 2026-12-17 |
+| E2 Genre/mood | heuristic + CLAP пересчитаны на 63 треках с канонической таксономией; latency heuristic ~0.4 с/трек | оба не проходят порог E2 по качеству; CLAP лучше по жанру и mood macro-F1; нужны добор данных (drill/lo-fi, happy) и перезапуск CLAP | 2026-12-18 |
 | E3 Real-time preview | запланирован | — | — |
 | E4 Full Drive scope | запланирован | — | — |
 | E5 Free stack audit | запланирован | — | — |

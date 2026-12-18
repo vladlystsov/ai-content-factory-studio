@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-18T05:27:14Z",
+  "dataset": {
+    "name": "e2-smoke-synthetic",
+    "description": "Smoke manifest for the E2 harness only. Not a real evaluation dataset: a single synthetic click track with a guessed label.",
+    "tracks_total": 1,
+    "tracks_evaluated": 1
+  },
+  "classifier": {
+    "requested": "heuristic",
+    "genre_model": "heuristic-v1",
+    "mood_model": "heuristic-v1"
+  },
+  "metrics": {
+    "genre": {
+      "count": 1,
+      "top1_accuracy": 0.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 0.0,
+      "macro_precision": 0.0,
+      "macro_recall": 0.0,
+      "ece": 0.2845,
+      "per_label": {
+        "electronic": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 1
+        },
+        "trap": {
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "support": 0
+        }
+      }
+    },
+    "mood": {
+      "count": 1,
+      "top1_accuracy": 1.0,
+      "top3_accuracy": 1.0,
+      "macro_f1": 1.0,
+      "macro_precision": 1.0,
+      "macro_recall": 1.0,
+      "ece": 0.6648,
+      "per_label": {
+        "energetic": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 1
+        }
+      }
+    },
+    "latency_ms": {
+      "mean": 102.21,
+      "p50": 102.21,
+      "p90": 102.21
+    }
+  },
+  "predictions": [
+    {
+      "id": "smoke-clicks",
+      "path": "clicks.wav",
+      "truth": {
+        "genre": "electronic",
+        "mood": "energetic"
+      },
+      "prediction": {
+        "genre": "trap",
+        "genre_confidence": 0.2845,
+        "genre_top3": [
+          "trap",
+          "electronic",
+          "rock"
+        ],
+        "mood": "energetic",
+        "mood_confidence": 0.3352
+      },
+      "correct_top1_genre": false,
+      "correct_top3_genre": true,
+      "correct_mood": true,
+      "latency_ms": 102.21,
+      "models": {
+        "beat": "builtin-beats-v1 (builtin-1)",
+        "key": "builtin-chroma-v1 (builtin-1)",
+        "section": "builtin-energy-v1 (builtin-1)",
+        "genre": "heuristic-v1",
+        "mood": "heuristic-v1",
+        "whisper": null,
+        "alignment": null
+      }
+    }
+  ]
+}

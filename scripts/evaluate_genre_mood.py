@@ -38,7 +38,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.analysis.analyzer import TrackAnalyzer  # noqa: E402
-from app.analysis.classify import get_classifier  # noqa: E402
+from app.analysis.classify import (  # noqa: E402
+    get_classifier,
+    normalize_genre,
+    normalize_mood,
+)
 from app.config import Settings  # noqa: E402
 
 EVAL_VERSION = 1
@@ -171,10 +175,18 @@ def load_dataset(manifest_path: Path) -> dict[str, Any]:
         if not isinstance(entry, dict):
             raise ValueError(f"tracks[{index}] must be an object")
         raw_path = entry.get("path")
-        genre = str(entry.get("genre") or "").strip()
-        mood = str(entry.get("mood") or "").strip()
-        if not raw_path or not genre or not mood:
+        raw_genre = str(entry.get("genre") or "").strip()
+        raw_mood = str(entry.get("mood") or "").strip()
+        if not raw_path or not raw_genre or not raw_mood:
             raise ValueError(f"tracks[{index}] requires path, genre and mood")
+        try:
+            genre = normalize_genre(raw_genre)
+        except ValueError as exc:
+            raise ValueError(f"tracks[{index}] {exc}") from exc
+        try:
+            mood = normalize_mood(raw_mood)
+        except ValueError as exc:
+            raise ValueError(f"tracks[{index}] {exc}") from exc
         path = _resolve_track_path(manifest_path, str(raw_path))
         if not path.is_file():
             raise FileNotFoundError(f"tracks[{index}] audio not found: {path}")
@@ -184,6 +196,8 @@ def load_dataset(manifest_path: Path) -> dict[str, Any]:
                 "display_path": str(raw_path),
                 "genre": genre,
                 "mood": mood,
+                "raw_genre": raw_genre if raw_genre != genre else None,
+                "raw_mood": raw_mood if raw_mood != mood else None,
                 "id": str(entry.get("id") or f"track-{index + 1}"),
             }
         )
@@ -248,11 +262,17 @@ def evaluate_dataset(
         mood_pred.append(predicted_mood)
         mood_conf.append(mood_info.confidence if mood_info else 0.0)
 
+        truth_payload: dict[str, Any] = {"genre": entry["genre"], "mood": entry["mood"]}
+        if entry["raw_genre"] or entry["raw_mood"]:
+            truth_payload["raw"] = {
+                "genre": entry["raw_genre"] or entry["genre"],
+                "mood": entry["raw_mood"] or entry["mood"],
+            }
         predictions.append(
             {
                 "id": entry["id"],
                 "path": entry["display_path"],
-                "truth": {"genre": entry["genre"], "mood": entry["mood"]},
+                "truth": truth_payload,
                 "prediction": {
                     "genre": predicted_genre,
                     "genre_confidence": genre_info.confidence if genre_info else 0.0,

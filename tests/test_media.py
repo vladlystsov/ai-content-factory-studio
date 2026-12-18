@@ -105,6 +105,19 @@ def test_parse_ffprobe_json_ignores_cover_art_and_handles_missing_fields() -> No
     assert parsed.bit_rate is None
 
 
+def test_parse_ffprobe_json_treats_zero_dimensions_as_unknown() -> None:
+    # ffprobe >= 9 may emit a video stream with width/height 0 for a corrupt image.
+    payload = {
+        "streams": [{"codec_type": "video", "width": 0, "height": 0, "avg_frame_rate": "25/1"}],
+        "format": {"format_name": "png_pipe"},
+    }
+
+    parsed = parse_ffprobe_json(payload)
+
+    assert parsed.width is None
+    assert parsed.height is None
+
+
 def test_probe_wav_builtin_reads_click_fixture() -> None:
     wav = probe_wav_builtin(FIXTURES / "clicks.wav")
 

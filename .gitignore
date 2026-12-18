@@ -14,11 +14,19 @@ node_modules/
 web/dist/
 web/.vite/
 
-# Local workspace / caches
+# Local workspace / caches / datasets / model weights
 workspace/
 cache/
+.cache/
+data/
+models/
 *.sqlite3
 *.db
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
 qa_report.json
 
 # Legacy test outputs / local user media

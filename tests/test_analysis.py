@@ -15,7 +15,14 @@ from app.analysis import (
     available_classifiers,
     get_classifier,
 )
-from app.analysis.classify import GENRE_LABELS, MOOD_LABELS
+from app.analysis.classify import (
+    GENRE_ALIASES,
+    GENRE_LABELS,
+    MOOD_ALIASES,
+    MOOD_LABELS,
+    normalize_genre,
+    normalize_mood,
+)
 from app.analysis.features import AudioFeatures
 from app.config import Settings
 
@@ -177,6 +184,58 @@ def _features(**overrides: float) -> AudioFeatures:
     }
     defaults.update(overrides)
     return AudioFeatures(**defaults)  # type: ignore[arg-type]
+
+
+def test_taxonomy_normalization_aliases_and_unknown_labels() -> None:
+    assert normalize_genre("necro") == "trap"
+    assert normalize_genre("Witch House") == "electronic"
+    assert normalize_genre(" Hip Hop ") == "hip-hop"
+    for label in GENRE_LABELS:
+        assert normalize_genre(label) == label
+    for alias, target in GENRE_ALIASES.items():
+        assert normalize_genre(alias) == target
+
+    assert normalize_mood("melancholic") == "sad"
+    assert normalize_mood("Dreamy") == "calm"
+    assert normalize_mood("hard") == "aggressive"
+    for label in MOOD_LABELS:
+        assert normalize_mood(label) == label
+    for alias, target in MOOD_ALIASES.items():
+        assert normalize_mood(alias) == target
+
+    with pytest.raises(ValueError, match="unknown genre"):
+        normalize_genre("polka")
+    with pytest.raises(ValueError, match="unknown mood"):
+        normalize_mood("confused")
+
+
+def test_numpy_and_python_feature_extraction_agree() -> None:
+    import importlib.util
+
+    if importlib.util.find_spec("numpy") is None:  # pragma: no cover - optional dependency
+        pytest.skip("numpy is not installed")
+    from app.analysis.features import _extract_features_numpy, _extract_features_python
+    from app.media.audio_io import load_audio_mono
+
+    audio = load_audio_mono(
+        FIXTURES / "clicks.wav", Settings(workspace_root=FIXTURES, env="test")
+    )
+    fast = _extract_features_numpy(audio)
+    slow = _extract_features_python(audio)
+
+    for name in (
+        "spectral_centroid",
+        "brightness",
+        "percussiveness",
+        "flatness_mean",
+        "energy_mean",
+        "energy_peak",
+        "vocal_band_ratio",
+    ):
+        assert getattr(fast, name) == pytest.approx(getattr(slow, name), abs=1e-9)
+    assert fast.chroma == pytest.approx(slow.chroma, abs=1e-9)
+    assert len(fast.rms_curve) == len(slow.rms_curve)
+    assert len(fast.onset_env) == len(slow.onset_env)
 
 
 def test_heuristic_classifier_returns_valid_distributions() -> None:
