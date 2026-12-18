@@ -1,0 +1,4 @@
+# Desktop window and Windows packaging extras (not needed for the browser MVP)
+# Install: .venv\Scripts\python.exe -m pip install -r requirements-desktop.txt
+pywebview>=5.0
+pyinstaller>=6.16

@@ -54,11 +54,12 @@
   ZIP / Drive / Telegram с `QA_STRICT`-гейтом, промо-план (детерминированный + опциональная
   цепочка LLM-скиллов `moment_analyst → promo_producer → plan_critic`), вкладки Render/QA/Promo
   в редакторе.
-- **M6 Packaging + Onboarding — в работе:** мастер первого запуска (аккаунт → папка →
-  диагностика → первый проект), настройки в UI (кодер, `QA_STRICT`, LLM, язык) с хранением в
-  `workspace/settings.local.json`, расширенная диагностика, кэш, файловые логи и экспорт
-  диагностики ZIP, скрипты запуска `scripts\setup.ps1` / `scripts\run.ps1`, документация
-  `docs/INSTALL.md` и `docs/TROUBLESHOOTING.md`.
+- **M6 Packaging + Onboarding — готово:** мастер первого запуска
+  (аккаунт → папка → диагностика → первый проект), настройки в UI (кодер, `QA_STRICT`, LLM, язык)
+  с хранением в `workspace/settings.local.json`, расширенная диагностика, кэш, файловые логи и
+  экспорт диагностики ZIP, скрипты запуска `scripts\setup.ps1` / `scripts\run.ps1`, десктопное
+  окно через `pywebview`/WebView2 (`scripts\run_app.py -Window`) и Windows-бандл PyInstaller
+  (`scripts\build_windows.ps1`), документация `docs/INSTALL.md` и `docs/TROUBLESHOOTING.md`.
 - Открытый хвост M2: **E2** (жанр/настроение) — харнесс `scripts/evaluate_genre_mood.py` готов,
   но реальный размеченный датасет 40–60 треков и веса CLAP не прогнаны; временный default —
   офлайн-эвристика `heuristic-v1`. Подробности и инструкция прогона — `docs/EVALUATIONS.md §3`.
@@ -220,7 +221,9 @@ web/                          # React + Vite + TypeScript (Dashboard, трек-�
 skills/                       # SKILL.md + schema.json + examples.json
 scripts/generate_fixtures.py
 scripts/setup.ps1, setup.bat  # установка на чистую машину (M6)
-scripts/run.ps1, run.bat, run_app.py  # запуск локального сервера + браузер (M6)
+scripts/run.ps1, run.bat, run_app.py  # запуск локального сервера + браузер/окно (M6)
+scripts/build_windows.ps1, build_windows.bat  # сборка Windows desktop-бандла (M6)
+scripts/desktop_app.py        # entrypoint для PyInstaller
 scripts/evaluate_genre_mood.py  # E2-харнесс: метрики жанра/настроения, ECE, латентность
 requirements-ml.txt           # опциональные тяжёлые ML-зависимости (laion-clap/torch) для E2
 tests/                        # pytest, in-memory фейки OAuth/Drive, фикстуры (clicks.wav, e2_smoke.json)

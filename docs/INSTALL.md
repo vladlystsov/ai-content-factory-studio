@@ -44,7 +44,17 @@ powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 
 - `-NoBrowser` — не открывать браузер;
 - `-Reload` — авто-перезагрузка backend при разработке;
-- `-Port 8010` — другой порт (не забудьте поправить `GOOGLE_REDIRECT_URI`).
+- `-Port 8010` — другой порт (не забудьте поправить `GOOGLE_REDIRECT_URI`);
+- `-Window` — открыть в отдельном окне приложения (pywebview/WebView2) вместо вкладки браузера.
+
+Режим окна (без отдельной вкладки браузера):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_app.py -Window
+```
+
+Для режима окна нужен WebView2 Runtime (обычно уже установлен в Windows 10/11 вместе с Microsoft Edge).
+Если pywebview/WebView2 недоступен, приложение автоматически откроет обычный браузер.
 
 ## 3. Ручная установка
 
@@ -148,12 +158,40 @@ ollama serve
 Создайте бота через @BotFather, укажите `ACF_TELEGRAM_BOT_TOKEN` и `ACF_TELEGRAM_CHAT_ID` в
 `.env`, перезапустите сервер. Кнопка «В Telegram» появится в QA-панели редактора.
 
-## 10. Лицензии
+## 10. Десктопная сборка Windows (PyInstaller + pywebview)
+
+Для сборки локального desktop-бандла (без установки Python/Node у конечного пользователя):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
+```
+
+Скрипт собирает `web/dist`, ставит `requirements-desktop.txt` (`pywebview`, `pyinstaller`) и
+создаёт папку `dist\ACF Studio\` с `ACF Studio.exe`.
+
+Запуск собранного приложения:
+
+```powershell
+& "dist\ACF Studio\ACF Studio.exe"
+```
+
+Полезные флаги: `-Port 8010`, `-NoBrowser` (только сервер), `-Browser` (принудительно открыть
+вкладку браузера вместо окна). Рабочая папка по умолчанию — `workspace/` рядом с exe; `.env`
+кладётся рядом с exe (можно скопировать из `.env.example` из репозитория).
+
+Ограничения MVP-бандла:
+- FFmpeg не входит в поставку (см. раздел 1).
+- Сборка не подписана кодовой подписью (SmartScreen может показать предупреждение).
+- Для окна приложения нужен WebView2 Runtime (обычно уже есть в Windows 10/11).
+
+## 11. Лицензии
 
 - Код проекта распространяется по лицензии репозитория.
 - Основные Python-зависимости: FastAPI, Uvicorn, Pydantic, SQLAlchemy, Alembic, httpx,
   cryptography, python-multipart (в основном MIT/BSD/Apache-2.0).
 - Frontend: React, React DOM, Vite, TypeScript (MIT/BSD/Apache-2.0).
+- Десктопная упаковка: pywebview (BSD-3-Clause), PyInstaller (GPL-2.0 with exception for bundled apps;
+  уточняйте условия перед коммерческим распространением бандла).
 - FFmpeg — отдельный исполняемый файл, не входит в поставку; лицензия зависит от сборки
   (LGPL 2.1+ или GPL 2+ для сборок с `--enable-gpl`). Устанавливайте FFmpeg самостоятельно с
   соблюдением его лицензии.

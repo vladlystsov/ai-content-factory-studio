@@ -67,4 +67,4 @@ def test_meta(tmp_path: Path) -> None:
     assert milestones["M3"] == "done"
     assert milestones["M4"] == "done"
     assert milestones["M5"] == "done"
-    assert milestones["M6"] == "in_progress"
+    assert milestones["M6"] == "done"
