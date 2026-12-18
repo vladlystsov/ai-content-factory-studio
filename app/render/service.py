@@ -277,6 +277,8 @@ class RenderService:
         project_dir: Path,
     ) -> RenderVariantResult:
         prefix = self.variant_prefix(variant)
+        project_dir = project_dir.resolve()
+        out_dir = out_dir.resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         ass_path = out_dir / f"{prefix}.ass"
         video_tmp = out_dir / f"{prefix}.tmp.mp4"
@@ -473,10 +475,10 @@ class RenderService:
         if ffmpeg is None:
             raise RenderValidationError("FFmpeg не найден. Установите FFmpeg или укажите ACF_FFMPEG_PATH")
 
-        project_dir = self._project_dir(user, project)
+        project_dir = self._project_dir(user, project).resolve()
         edl = self._load_edl(project_dir, track.id)
         compile_edl(edl)
-        out_dir = self.job_dir(project_dir, job_id)
+        out_dir = self.job_dir(project_dir, job_id).resolve()
 
         results: list[RenderVariantResult] = []
         for index in range(variants):
