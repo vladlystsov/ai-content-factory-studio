@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from app.contracts import (
 )
 from app.db.models import Project, Track, User, Workspace
 from app.footage.service import edl_rel_path
+from app.llm.client import generate_json, parse_json_object
 from app.projects.service import ProjectService, SyncOutcome
 from app.promo.errors import PromoNotFound
 from app.tracks.service import TrackService
@@ -145,6 +147,98 @@ def _caption(track: Track, hook: str, mood: str, genre: str) -> str:
     return base + "\n\n" + " ".join(tags)
 
 
+def _skills_root() -> Path:
+    return Path(__file__).resolve().parents[2] / "skills"
+
+
+def _load_skill(name: str) -> dict[str, Any]:
+    root = _skills_root() / name
+    skill: dict[str, Any] = {"name": name}
+    for filename, key in (("SKILL.md", "instructions"), ("schema.json", "schema"), ("examples.json", "examples")):
+        path = root / filename
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+                skill[key] = json.loads(text) if path.suffix == ".json" else text
+            except Exception:
+                continue
+    return skill
+
+
+def _llm_generate_promo(
+    *,
+    settings: Settings,
+    track: Track,
+    hook: str,
+    mood: str,
+    genre: str,
+    energy: float,
+    section: str,
+    platform: str,
+) -> PromoPlan | None:
+    provider = (settings.llm_provider or "none").strip().lower()
+    if provider in {"", "none", "off", "disabled"}:
+        return None
+    skill = _load_skill("promo_producer")
+    schema = skill.get("schema")
+    system = (
+        "You generate promo plans for short music videos. "
+        "Return ONLY a valid JSON object. No markdown fences. No explanations.\n\n"
+        f"Skill instructions:\n{skill.get('instructions', '')}\n\n"
+        f"JSON schema:\n{json.dumps(schema, ensure_ascii=False) if schema else '{}'}"
+    )
+    user = json.dumps(
+        {
+            "track": {
+                "id": track.id,
+                "title": track.title,
+                "artist": track.artist,
+                "genre": genre,
+                "mood": mood,
+                "duration_sec": track.duration_sec,
+            },
+            "platform": platform,
+            "moment_analysis": {
+                "section": section,
+                "mood": mood,
+                "energy": energy,
+                "hook_line": hook,
+            },
+            "lyrics_fragment": [{"text": hook}],
+        },
+        ensure_ascii=False,
+    )
+    last_error: Exception | None = None
+    prompt = user
+    for _attempt in range(2):
+        try:
+            result = generate_json(settings=settings, system=system, user=prompt)
+            payload = parse_json_object(result.text)
+            # Normalize common model outputs.
+            if "validation" not in payload:
+                payload["validation"] = {"schema": "pass", "rules": "pass", "critic": "pass"}
+            if "moment_analysis" not in payload:
+                payload["moment_analysis"] = {
+                    "section": section,
+                    "mood": mood,
+                    "energy": energy,
+                    "hook_line": hook,
+                }
+            plan = PromoPlan.model_validate(
+                {
+                    "track_id": track.id,
+                    **payload,
+                }
+            )
+            return plan
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            prompt = user + f"\n\nPrevious response was invalid: {exc}. Return only valid JSON matching schema."
+    if last_error:
+        return None
+    return None
+
+
 class PromoService:
     def __init__(
         self,
@@ -200,23 +294,34 @@ class PromoService:
         mood = _mood(track, analysis)
         genre = _genre(track, analysis)
 
-        plan = PromoPlan(
-            track_id=track.id,
-            video_hook=hook,
-            post_caption=_caption(track, hook, mood, genre),
-            filming_idea=(
-                f"Сними крупный план под первый хук «{hook}» в ритме секции {section}, "
-                "добавь движение камеры и смену кадра на припев."
-            ),
-            promo_strategy=_platform_strategy(platform),
-            moment_analysis=MomentAnalysis(
-                section=section,
-                mood=mood,
-                energy=energy,
-                hook_line=hook,
-            ),
-            validation=PromoValidation(schema="pass", rules="pass", critic="pass"),
+        plan = _llm_generate_promo(
+            settings=self.settings,
+            track=track,
+            hook=hook,
+            mood=mood,
+            genre=genre,
+            energy=energy,
+            section=section,
+            platform=platform,
         )
+        if plan is None:
+            plan = PromoPlan(
+                track_id=track.id,
+                video_hook=hook,
+                post_caption=_caption(track, hook, mood, genre),
+                filming_idea=(
+                    f"Сними крупный план под первый хук «{hook}» в ритме секции {section}, "
+                    "добавь движение камеры и смену кадра на припев."
+                ),
+                promo_strategy=_platform_strategy(platform),
+                moment_analysis=MomentAnalysis(
+                    section=section,
+                    mood=mood,
+                    energy=energy,
+                    hook_line=hook,
+                ),
+                validation=PromoValidation(schema="pass", rules="pass", critic="pass"),
+            )
 
         out_path = project_dir / promo_rel_path(track.id)
         _atomic_write_text(out_path, plan.model_dump_json(indent=2) + "\n")

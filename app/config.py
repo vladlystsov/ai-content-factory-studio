@@ -86,6 +86,13 @@ class Settings(BaseSettings):
     render_encoder: str = Field(default="auto", validation_alias=_env("RENDER_ENCODER"))
     qa_strict: bool = Field(default=False, validation_alias=_env("QA_STRICT"))
 
+    # M5 LLM / promo skills
+    llm_provider: str = Field(default="none", validation_alias=_env("LLM_PROVIDER"))
+    llm_model: str = Field(default="llama3.1:8b", validation_alias=_env("LLM_MODEL"))
+    ollama_url: str = Field(default="http://127.0.0.1:11434", validation_alias=_env("OLLAMA_URL"))
+    groq_api_key: str | None = Field(default=None, validation_alias=_env("GROQ_API_KEY"))
+    llm_timeout_sec: float = Field(default=60.0, gt=0)
+
     @field_validator(
         "google_client_id",
         "google_client_secret",
