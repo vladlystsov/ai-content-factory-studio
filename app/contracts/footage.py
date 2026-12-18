@@ -52,6 +52,8 @@ class FootagePlanRequest(ACFModel):
     variant: int = Field(default=1, ge=1, le=4)
     seed: int | None = None
     keep_locked: bool = True
+    duration_limit_sec: float | None = Field(default=None, ge=5.0, le=600.0)
+    allow_fallback_background: bool = False
 
 
 class PreviewData(ACFModel):

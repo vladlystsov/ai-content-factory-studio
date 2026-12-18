@@ -104,6 +104,7 @@ def make_plan_footage_handler(
             ctx.progress(stage, 0.05 + max(0.0, min(1.0, value)) * 0.9)
 
         ctx.check_cancelled()
+        raw_limit = payload.get("duration_limit_sec")
         return footage.run_plan(
             user=user,
             workspace=workspace,
@@ -113,6 +114,8 @@ def make_plan_footage_handler(
             seed=int(payload["seed"]) if payload.get("seed") is not None else None,
             keep_locked=bool(payload.get("keep_locked", True)),
             regenerate=bool(payload.get("regenerate", False)),
+            duration_limit_sec=float(raw_limit) if raw_limit is not None else None,
+            allow_fallback_background=bool(payload.get("allow_fallback_background", False)),
             progress=progress,
         )
 

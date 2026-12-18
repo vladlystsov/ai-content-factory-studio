@@ -770,6 +770,39 @@ export function watchJob(
   };
 }
 
+export async function generateLyricsDraft(trackId: string, durationLimitSec?: number) {
+  const q = durationLimitSec ? `?duration_limit_sec=${encodeURIComponent(String(durationLimitSec))}` : "";
+  return request<any>(`/api/tracks/${encodeURIComponent(trackId)}/lyrics/generate${q}`, { method: "POST" });
+}
+
+export function planFootage(
+  trackId: string,
+  body: { variant?: number; seed?: number | null; keep_locked?: boolean; duration_limit_sec?: number | null; allow_fallback_background?: boolean },
+) {
+  return request<any>(`/api/tracks/${encodeURIComponent(trackId)}/footage/plan`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function startRender(
+  trackId: string,
+  body: { variants?: number; seed?: number | null; qa_strict?: boolean },
+) {
+  return request<any>(`/api/tracks/${encodeURIComponent(trackId)}/render`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getRenderReport(jobId: string, variant = 1) {
+  return request<any>(`/api/renders/${encodeURIComponent(jobId)}/report?variant=${variant}`);
+}
+
+export function renderFileUrl(jobId: string, variant = 1): string {
+  return `/api/renders/${encodeURIComponent(jobId)}/file?variant=${variant}`;
+}
+
 export function formatDuration(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   const total = Math.max(0, Math.round(value));
