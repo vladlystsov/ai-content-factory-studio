@@ -411,6 +411,33 @@ class RenderService:
             settings=self.settings,
         )
 
+        # Contact sheet (best effort)
+        contact_sheet_path = out_dir / f"{prefix}.contact_sheet.jpg"
+        contact_sheet_rel: str | None = None
+        try:
+            self._run_ffmpeg(
+                [
+                    str(ffmpeg),
+                    "-y",
+                    "-v",
+                    "error",
+                    "-i",
+                    str(video_path),
+                    "-vf",
+                    "fps=1/3,scale=360:-2,tile=3x2",
+                    "-frames:v",
+                    "1",
+                    str(contact_sheet_path),
+                ],
+                cwd=out_dir,
+                timeout_sec=120,
+            )
+            if contact_sheet_path.is_file() and contact_sheet_path.stat().st_size > 0:
+                contact_sheet_rel = contact_sheet_path.relative_to(project_dir).as_posix()
+                qa = qa.model_copy(update={"artifacts": {**qa.artifacts, "contact_sheet": contact_sheet_rel}})
+        except Exception:
+            contact_sheet_path.unlink(missing_ok=True)
+
         _atomic_write_text(manifest_path, _json_dumps(render_manifest.model_dump(mode="json", by_alias=True)))
         _atomic_write_text(qa_path, _json_dumps(qa.model_dump(mode="json")))
 
@@ -595,6 +622,7 @@ class RenderService:
             f"{prefix}.render_manifest.json": base / f"{prefix}.render_manifest.json",
             f"{prefix}.qa_report.json": base / f"{prefix}.qa_report.json",
             f"{prefix}.ass": base / f"{prefix}.ass",
+            f"{prefix}.contact_sheet.jpg": base / f"{prefix}.contact_sheet.jpg",
         }
         # Include promo plan for the rendered track when available.
         track_id = str((job.payload_json or {}).get("track_id") or "")
@@ -603,3 +631,63 @@ class RenderService:
             if promo.is_file():
                 paths["promo_plan.json"] = promo
         return paths
+
+    def export_to_drive(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+        qa_strict: bool = False,
+    ) -> dict[str, Any]:
+        report = self.get_render_report(user=user, workspace=workspace, job_id=job_id, variant=variant)
+        qa = report.get("qa") or {}
+        if qa_strict and str(qa.get("status") or "") == "fail":
+            raise RenderValidationError("Экспорт заблокирован: QA статус fail (QA_STRICT=true)")
+
+        job, project = self._resolve_render_job(workspace, job_id)
+        if not project.drive_folder_id:
+            # Ensure project is synced/has Drive folder.
+            self.projects.sync_project(user=user, workspace=workspace, project=project)
+            self.db.refresh(project)
+        if not project.drive_folder_id:
+            raise RenderValidationError("У проекта нет папки в Google Drive. Подключите Google Drive и синхронизируйте проект.")
+
+        paths = self.get_render_export_paths(user=user, workspace=workspace, job_id=job_id, variant=variant)
+        uploaded: list[dict[str, Any]] = []
+        with self.projects.drive.client(user) as client:
+            renders_folder = client.find_folder(project.drive_folder_id, "renders")
+            if renders_folder is None:
+                renders_folder = client.create_folder("renders", project.drive_folder_id)
+            job_folder = client.find_folder(renders_folder.id, job_id)
+            if job_folder is None:
+                job_folder = client.create_folder(job_id, renders_folder.id)
+            for name, path in paths.items():
+                if not path.is_file():
+                    continue
+                mime = "application/octet-stream"
+                if name.endswith(".mp4"):
+                    mime = "video/mp4"
+                elif name.endswith(".json"):
+                    mime = "application/json"
+                elif name.endswith(".ass"):
+                    mime = "text/plain"
+                elif name.endswith(".jpg"):
+                    mime = "image/jpeg"
+                existing = client.find_child(job_folder.id, name)
+                data = path.read_bytes()
+                file = client.upload_file(
+                    job_folder.id,
+                    name,
+                    data,
+                    mime,
+                    file_id=existing.id if existing is not None else None,
+                )
+                uploaded.append(file.to_dict())
+        return {
+            "job_id": job_id,
+            "variant": variant,
+            "drive_folder_id": project.drive_folder_id,
+            "uploaded": uploaded,
+        }

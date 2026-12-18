@@ -110,3 +110,22 @@ def export_render(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/renders/{job_id}/export/drive")
+def export_render_drive(
+    job_id: str,
+    auth: AuthDep,
+    service: RenderServiceDep,
+    settings: SettingsDep,
+    variant: int = Query(default=1, ge=1, le=20),
+    strict: bool | None = Query(default=None),
+) -> dict[str, Any]:
+    qa_strict = settings.qa_strict if strict is None else strict
+    return service.export_to_drive(
+        user=auth.user,
+        workspace=auth.workspace,
+        job_id=job_id,
+        variant=variant,
+        qa_strict=qa_strict,
+    )
