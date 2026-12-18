@@ -12,6 +12,8 @@
 ## Документы
 
 - [Product Spec](docs/PRODUCT_SPEC.md) — что делаем, для кого, экраны, MVP, критерии приёмки.
+- [Install](docs/INSTALL.md) — установка на чистую машину Windows, настройки, первый запуск.
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — частые проблемы и их решение.
 - [Architecture](docs/ARCHITECTURE.md) — стек, компоненты, потоки данных, Google Drive, безопасность.
 - [Data Model](docs/DATA_MODEL.md) — БД, JSON-контракты, LRC, EDL, QA-отчёт.
 - [UI Flows](docs/UI_FLOWS.md) — карта экранов, wireframes, состояния, горячие клавиши.
@@ -43,8 +45,20 @@
   контракт и план фаз — `docs/EDITOR_UI_CONTRACT.md`, правила — `CONTRIBUTING.md`. Пока панели
   наполняются на mock-данных, по мере готовности API M3–M5 переключаются на live.
 - CLI-пайплайн `ai-content-factory/` реализован и проверен на реальном треке.
-- Следующий milestone: **M3** — LRC Studio (backend: транскрибация/alignment, lyrics API; UI-трек
-  редактора стартует параллельно на mock-данных).
+- **M3 LRC Studio — готово:** импорт/экспорт LRC и ASS, редактирование строк и слов, валидация,
+  LRC-студия в редакторе.
+- **M4 Footage + Style + EDL — готово:** футажи, сториборд под бит, стили/шрифты, превью-прокси,
+  EDL и монтаж в редакторе.
+- **M5 Render + QA + Promo — готово:** FFmpeg-рендер 1080×1920 CFR (`h264_nvenc` → `libx264`),
+  `render_manifest.json`, детерминированный QA (включая scene-vs-cut), контактный лист, экспорт
+  ZIP / Drive / Telegram с `QA_STRICT`-гейтом, промо-план (детерминированный + опциональная
+  цепочка LLM-скиллов `moment_analyst → promo_producer → plan_critic`), вкладки Render/QA/Promo
+  в редакторе.
+- **M6 Packaging + Onboarding — в работе:** мастер первого запуска (аккаунт → папка →
+  диагностика → первый проект), настройки в UI (кодер, `QA_STRICT`, LLM, язык) с хранением в
+  `workspace/settings.local.json`, расширенная диагностика, кэш, файловые логи и экспорт
+  диагностики ZIP, скрипты запуска `scripts\setup.ps1` / `scripts\run.ps1`, документация
+  `docs/INSTALL.md` и `docs/TROUBLESHOOTING.md`.
 - Открытый хвост M2: **E2** (жанр/настроение) — харнесс `scripts/evaluate_genre_mood.py` готов,
   но реальный размеченный датасет 40–60 треков и веса CLAP не прогнаны; временный default —
   офлайн-эвристика `heuristic-v1`. Подробности и инструкция прогона — `docs/EVALUATIONS.md §3`.
@@ -53,6 +67,17 @@
 
 Требования: Windows 10/11, Python 3.11+, Node.js 20+. FFmpeg/ffprobe нужны для импорта и анализа
 не-WAV аудио и видео; WAV анализируется офлайн без FFmpeg (stdlib `wave` + встроенный DSP).
+
+```powershell
+# Быстрый путь: venv + зависимости + .env + сборка фронтенда
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+# Запуск локального сервера и браузера (или scripts\run.bat)
+powershell -ExecutionPolicy Bypass -File scripts\run.ps1
+# открыть http://127.0.0.1:8000
+```
+
+Подробная инструкция — [docs/INSTALL.md](docs/INSTALL.md), решение проблем —
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ```powershell
 # Backend
@@ -133,6 +158,18 @@ python scripts/generate_fixtures.py
 - `GET /api/projects/{id}/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/events` (SSE),
   `POST /api/jobs/{id}/cancel`.
 
+### M6 API (кратко)
+
+- `GET /api/settings/effective` — действующие настройки, локальные переопределения, источники
+  (`env`/`override`) и возможности (без секретов).
+- `PUT /api/settings` — частичное обновление (`null` сбрасывает поле к `.env`);
+  `POST /api/settings/reset` — сброс всех локальных переопределений.
+- `GET /api/settings/cache`, `POST /api/settings/cache/clear` — размер и очистка `workspace/cache`.
+- `GET /api/settings/logs?lines=200` — хвост `workspace/logs/acf.log`;
+  `GET /api/settings/logs/export` — ZIP с логами, диагностикой и безопасными настройками.
+- Расширенная `GET /api/diagnostics`: FFmpeg/ffprobe, NVIDIA, `h264_nvenc`, workspace, кэш,
+  Google OAuth, ключ шифрования, Ollama/LLM, Telegram.
+
 Переменные M2: `ACF_GENRE_CLASSIFIER=heuristic|clap`, `ACF_MAX_UPLOAD_BYTES` (по умолчанию 512 MiB),
 `ACF_JOBS_INLINE=false`, `ACF_JOB_POLL_INTERVAL=0.25`. Для `clap` — опциональный
 `pip install -r requirements-ml.txt` (тяжёлые `laion-clap`/`torch`, не ставятся в CI; без них
@@ -171,13 +208,19 @@ app/
   contracts/                  # Pydantic-контракты всех JSON-артефактов
   lyrics/lrc.py               # simple/enhanced LRC парсер и экспорт
   media/cut_builder.py        # каты по битам + квантование к кадрам
-  services/diagnostics.py     # проверка FFmpeg, GPU, workspace, Google OAuth, ключа
+  services/diagnostics.py     # проверка FFmpeg, GPU, кодировщика, workspace, кэша, OAuth, LLM, Telegram
+  services/settings_store.py  # локальные переопределения settings.local.json
+  services/logs.py            # файловый лог с ротацией и экспорт диагностики ZIP
 migrations/                   # Alembic (0001_m1_init, 0002_m2_import)
 alembic.ini
-web/                          # React + Vite + TypeScript (Dashboard M1 + трек-панель M2)
+web/                          # React + Vite + TypeScript (Dashboard, трек-панель, onboarding, настройки)
+  src/Onboarding.tsx          # мастер первого запуска (M6)
+  src/SettingsPanel.tsx       # настройки, кэш, логи, экспорт диагностики (M6)
   src/editor/                 # CapCut-style Pro-редактор (UI-трек @Himax94, см. docs/EDITOR_UI_CONTRACT.md)
 skills/                       # SKILL.md + schema.json + examples.json
 scripts/generate_fixtures.py
+scripts/setup.ps1, setup.bat  # установка на чистую машину (M6)
+scripts/run.ps1, run.bat, run_app.py  # запуск локального сервера + браузер (M6)
 scripts/evaluate_genre_mood.py  # E2-харнесс: метрики жанра/настроения, ECE, латентность
 requirements-ml.txt           # опциональные тяжёлые ML-зависимости (laion-clap/torch) для E2
 tests/                        # pytest, in-memory фейки OAuth/Drive, фикстуры (clicks.wav, e2_smoke.json)
