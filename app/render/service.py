@@ -577,3 +577,29 @@ class RenderService:
         if not path.is_file():
             raise RenderNotFound(f"{job_id} variant {variant}")
         return path
+
+    def get_render_export_paths(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+    ) -> dict[str, Path]:
+        job, project = self._resolve_render_job(workspace, job_id)
+        project_dir = self._project_dir(user, project)
+        prefix = self.variant_prefix(variant)
+        base = project_dir / "renders" / job_id
+        paths: dict[str, Path] = {
+            f"{prefix}.mp4": base / f"{prefix}.mp4",
+            f"{prefix}.render_manifest.json": base / f"{prefix}.render_manifest.json",
+            f"{prefix}.qa_report.json": base / f"{prefix}.qa_report.json",
+            f"{prefix}.ass": base / f"{prefix}.ass",
+        }
+        # Include promo plan for the rendered track when available.
+        track_id = str((job.payload_json or {}).get("track_id") or "")
+        if track_id:
+            promo = project_dir / "tracks" / track_id / "promo_plan.json"
+            if promo.is_file():
+                paths["promo_plan.json"] = promo
+        return paths

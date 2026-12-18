@@ -136,6 +136,11 @@ def test_render_endpoint_creates_video_manifest_and_qa() -> None:
             assert file_resp.headers["content-type"].startswith("video/mp4")
             assert len(file_resp.content) > 1000
 
+            export_resp = client.get(f"/api/renders/{job['id']}/export", params={"variant": 1})
+            assert export_resp.status_code == 200, export_resp.text
+            assert export_resp.headers["content-type"].startswith("application/zip")
+            assert len(export_resp.content) > 1000
+
             project_dir = workspace / user_id / "projects" / project_id
             video_file = project_dir / "renders" / job["id"] / "variant_1.mp4"
             manifest_file = project_dir / "renders" / job["id"] / "variant_1.render_manifest.json"

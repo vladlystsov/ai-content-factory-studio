@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import io
+import zipfile
 from typing import Any
 
 from fastapi import APIRouter, Query, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import Field
 
-from app.api.deps import AuthDep, RenderServiceDep
+from app.api.deps import AuthDep, RenderServiceDep, SettingsDep
 from app.contracts import ACFModel
 from app.jobs.service import job_dict
+from app.render.errors import RenderValidationError
 
 router = APIRouter(prefix="/api", tags=["render"])
 
@@ -66,3 +69,44 @@ def get_render_file(
         variant=variant,
     )
     return FileResponse(path, media_type="video/mp4", filename=path.name)
+
+
+@router.get("/renders/{job_id}/export")
+def export_render(
+    job_id: str,
+    auth: AuthDep,
+    service: RenderServiceDep,
+    settings: SettingsDep,
+    variant: int = Query(default=1, ge=1, le=20),
+    strict: bool | None = Query(default=None),
+) -> StreamingResponse:
+    report = service.get_render_report(
+        user=auth.user,
+        workspace=auth.workspace,
+        job_id=job_id,
+        variant=variant,
+    )
+    qa = report.get("qa") or {}
+    qa_status = str(qa.get("status") or "")
+    qa_strict = settings.qa_strict if strict is None else strict
+    if qa_strict and qa_status == "fail":
+        raise RenderValidationError("Экспорт заблокирован: QA статус fail (QA_STRICT=true)")
+
+    paths = service.get_render_export_paths(
+        user=auth.user,
+        workspace=auth.workspace,
+        job_id=job_id,
+        variant=variant,
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, path in paths.items():
+            if path.is_file():
+                zf.write(path, arcname=name)
+    buf.seek(0)
+    filename = f"render_{job_id}_v{variant}.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

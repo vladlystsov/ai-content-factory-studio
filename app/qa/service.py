@@ -80,6 +80,66 @@ def _parse_freeze_duration(output: str) -> float:
     return round(total, 3)
 
 
+def _parse_scene_times(output: str) -> list[float]:
+    times: list[float] = []
+    for line in output.splitlines():
+        if "pts_time:" not in line:
+            continue
+        try:
+            chunk = line.split("pts_time:", 1)[1]
+            value = chunk.split()[0].strip()
+            times.append(float(value))
+        except ValueError:
+            continue
+    # unique-ish sorted
+    out: list[float] = []
+    for t in sorted(times):
+        if not out or abs(t - out[-1]) > 0.02:
+            out.append(round(t, 6))
+    return out
+
+
+def _scene_cut_check(expected_cuts_sec: list[float], scene_times: list[float]) -> QaCheck:
+    # Compare only interior cuts (exclude 0 and final frame).
+    interior = [c for c in expected_cuts_sec if 0.01 < c < (expected_cuts_sec[-1] - 0.01)] if expected_cuts_sec else []
+    if not interior:
+        return QaCheck(
+            id="sync.scene_cut",
+            status=QaStatus.PASS,
+            metric={"matched": 0, "expected": 0, "max_error_ms": 0.0, "mean_error_ms": 0.0},
+            threshold={"max_error_ms": 100, "mean_error_ms": 50},
+            message="No interior cuts to compare",
+        )
+    if not scene_times:
+        return QaCheck(
+            id="sync.scene_cut",
+            status=QaStatus.WARN,
+            metric={"matched": 0, "expected": len(interior), "scene_count": 0},
+            threshold={"max_error_ms": 100, "mean_error_ms": 50},
+            message="Scene detection returned no cut candidates",
+        )
+    errors_ms: list[float] = []
+    for cut in interior:
+        nearest = min(scene_times, key=lambda t: abs(t - cut))
+        errors_ms.append(abs(nearest - cut) * 1000.0)
+    max_err = max(errors_ms) if errors_ms else 0.0
+    mean_err = sum(errors_ms) / len(errors_ms) if errors_ms else 0.0
+    ok = max_err <= 100.0 and mean_err <= 50.0
+    return QaCheck(
+        id="sync.scene_cut",
+        status=QaStatus.PASS if ok else QaStatus.WARN,
+        metric={
+            "matched": len(errors_ms),
+            "expected": len(interior),
+            "max_error_ms": round(max_err, 2),
+            "mean_error_ms": round(mean_err, 2),
+            "scene_count": len(scene_times),
+        },
+        threshold={"max_error_ms": 100, "mean_error_ms": 50},
+        message=None if ok else "Scene cuts drift from EDL cuts",
+    )
+
+
 def _subtitle_checks(edl: EditDecisionList) -> list[QaCheck]:
     checks: list[QaCheck] = []
     events = list(edl.subtitles.events)
@@ -203,6 +263,34 @@ def evaluate_render(
 
     # FFmpeg-based checks (best effort)
     if ffmpeg is not None and video_path.is_file():
+        # Scene-vs-cut detection
+        try:
+            out = _run_ffmpeg_text(
+                [
+                    str(ffmpeg),
+                    "-hide_banner",
+                    "-i",
+                    str(video_path),
+                    "-vf",
+                    "select='gt(scene,0.20)',showinfo",
+                    "-an",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                timeout_sec=180,
+            )
+            checks.append(_scene_cut_check(manifest.cuts_sec, _parse_scene_times(out)))
+        except Exception as exc:  # noqa: BLE001
+            checks.append(
+                QaCheck(
+                    id="sync.scene_cut",
+                    status=QaStatus.WARN,
+                    metric={"error": str(exc)[:200]},
+                    threshold={"max_error_ms": 100, "mean_error_ms": 50},
+                    message="Scene detection failed",
+                )
+            )
         # Loudness/volume
         try:
             out = _run_ffmpeg_text(
