@@ -136,6 +136,8 @@ def test_render_endpoint_creates_video_manifest_and_qa() -> None:
             assert file_resp.headers["content-type"].startswith("video/mp4")
             assert len(file_resp.content) > 1000
 
+
+
             export_resp = client.get(f"/api/renders/{job['id']}/export", params={"variant": 1})
             assert export_resp.status_code == 200, export_resp.text
             assert export_resp.headers["content-type"].startswith("application/zip")
@@ -148,6 +150,22 @@ def test_render_endpoint_creates_video_manifest_and_qa() -> None:
             assert video_file.is_file()
             assert manifest_file.is_file()
             assert qa_file.is_file()
+
+            contact_resp = client.get(
+                f"/api/renders/{job['id']}/contact-sheet", params={"variant": 1}
+            )
+            contact_file = project_dir / "renders" / job["id"] / "variant_1.contact_sheet.jpg"
+            if contact_file.is_file():
+                assert contact_resp.status_code == 200, contact_resp.text
+                assert contact_resp.headers["content-type"].startswith("image/jpeg")
+                assert len(contact_resp.content) > 100
+            else:
+                assert contact_resp.status_code == 404
+            missing_contact = client.get(
+                f"/api/renders/{job['id']}/contact-sheet", params={"variant": 2}
+            )
+            assert missing_contact.status_code == 404
+            assert missing_contact.json()["detail"]["code"] == "render_not_found"
 
             saved_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
             assert saved_manifest["job_id"] == job["id"]

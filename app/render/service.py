@@ -606,6 +606,21 @@ class RenderService:
             raise RenderNotFound(f"{job_id} variant {variant}")
         return path
 
+    def get_contact_sheet_path(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+    ) -> Path:
+        _job, project = self._resolve_render_job(workspace, job_id)
+        project_dir = self._project_dir(user, project)
+        path = project_dir / "renders" / job_id / f"{self.variant_prefix(variant)}.contact_sheet.jpg"
+        if not path.is_file():
+            raise RenderNotFound(f"{job_id} variant {variant} contact sheet")
+        return path
+
     def get_render_export_paths(
         self,
         *,

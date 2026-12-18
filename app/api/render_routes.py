@@ -71,6 +71,22 @@ def get_render_file(
     return FileResponse(path, media_type="video/mp4", filename=path.name)
 
 
+@router.get("/renders/{job_id}/contact-sheet")
+def get_render_contact_sheet(
+    job_id: str,
+    auth: AuthDep,
+    service: RenderServiceDep,
+    variant: int = Query(default=1, ge=1, le=20),
+) -> FileResponse:
+    path = service.get_contact_sheet_path(
+        user=auth.user,
+        workspace=auth.workspace,
+        job_id=job_id,
+        variant=variant,
+    )
+    return FileResponse(path, media_type="image/jpeg", filename=path.name)
+
+
 @router.get("/renders/{job_id}/export")
 def export_render(
     job_id: str,
