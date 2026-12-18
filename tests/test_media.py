@@ -167,6 +167,23 @@ def test_probe_media_without_ffprobe_keeps_hints_for_other_media(
     assert any("ffprobe" in warning for warning in video.warnings)
 
 
+def test_probe_media_without_ffprobe_uses_mp4_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe, "find_ffmpeg_tool", lambda name, configured: None)
+    settings = Settings(workspace_root=tmp_path / "ws", env="test")
+
+    result = probe_media(FIXTURES / "clips" / "clip_01.mp4", settings, kind="video")
+
+    assert result.source == "builtin"
+    assert result.duration_sec == pytest.approx(4.0)
+    assert (result.width, result.height) == (540, 960)
+    assert result.fps == pytest.approx(30.0)
+    assert result.has_video is True
+    assert result.has_audio is False
+    assert any("ffprobe" in warning for warning in result.warnings)
+
+
 def test_probe_media_uses_ffprobe_when_available(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
