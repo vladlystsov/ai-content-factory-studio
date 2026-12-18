@@ -25,6 +25,7 @@ from app.contracts import (
     RenderSubtitlesRef,
 )
 from app.db.models import Asset, Job, Project, Track, User, Workspace
+from app.export.telegram import TelegramExporter
 from app.footage.errors import EdlNotFound, EdlValidationError
 from app.footage.planner import compile_edl
 from app.footage.service import FootageService, edl_rel_path
@@ -690,4 +691,49 @@ class RenderService:
             "variant": variant,
             "drive_folder_id": project.drive_folder_id,
             "uploaded": uploaded,
+        }
+
+    def export_to_telegram(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+        qa_strict: bool = False,
+        chat_id: str | None = None,
+    ) -> dict[str, Any]:
+        report = self.get_render_report(user=user, workspace=workspace, job_id=job_id, variant=variant)
+        qa = report.get("qa") or {}
+        qa_status = str(qa.get("status") or "")
+        if qa_strict and qa_status == "fail":
+            raise RenderValidationError("Экспорт заблокирован: QA статус fail (QA_STRICT=true)")
+
+        video_path = self.get_render_file_path(user=user, workspace=workspace, job_id=job_id, variant=variant)
+        job, project = self._resolve_render_job(workspace, job_id)
+        track_id = str((job.payload_json or {}).get("track_id") or "")
+        caption_lines = [f"ACF render {job_id} v{variant}", f"QA: {qa_status or 'unknown'}"]
+        if track_id:
+            promo_path = self._project_dir(user, project) / "tracks" / track_id / "promo_plan.json"
+            if promo_path.is_file():
+                try:
+                    promo = json.loads(promo_path.read_text(encoding="utf-8"))
+                    hook = str(promo.get("video_hook") or "").strip()
+                    post = str(promo.get("post_caption") or "").strip()
+                    if hook:
+                        caption_lines.append(f"Hook: {hook}")
+                    if post:
+                        caption_lines.append(post)
+                except Exception:
+                    pass
+        caption = "\n\n".join([line for line in caption_lines if line.strip()])
+
+        exporter = TelegramExporter(self.settings)
+        result = exporter.send_video(video_path=video_path, caption=caption, chat_id=chat_id)
+        return {
+            "job_id": job_id,
+            "variant": variant,
+            "ok": result.ok,
+            "chat_id": result.chat_id,
+            "message_id": result.message_id,
         }

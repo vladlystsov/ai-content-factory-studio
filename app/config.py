@@ -93,12 +93,19 @@ class Settings(BaseSettings):
     groq_api_key: str | None = Field(default=None, validation_alias=_env("GROQ_API_KEY"))
     llm_timeout_sec: float = Field(default=60.0, gt=0)
 
+    # M5 Telegram export
+    telegram_bot_token: str | None = Field(default=None, validation_alias=_env("TELEGRAM_BOT_TOKEN"))
+    telegram_chat_id: str | None = Field(default=None, validation_alias=_env("TELEGRAM_CHAT_ID"))
+
     @field_validator(
         "google_client_id",
         "google_client_secret",
         "token_encryption_key",
         "device_id",
         "database_url",
+        "groq_api_key",
+        "telegram_bot_token",
+        "telegram_chat_id",
         mode="before",
     )
     @classmethod

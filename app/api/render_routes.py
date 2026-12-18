@@ -129,3 +129,29 @@ def export_render_drive(
         variant=variant,
         qa_strict=qa_strict,
     )
+
+
+class TelegramExportRequest(ACFModel):
+    chat_id: str | None = None
+
+
+@router.post("/renders/{job_id}/export/telegram")
+def export_render_telegram(
+    job_id: str,
+    auth: AuthDep,
+    service: RenderServiceDep,
+    settings: SettingsDep,
+    payload: TelegramExportRequest | None = None,
+    variant: int = Query(default=1, ge=1, le=20),
+    strict: bool | None = Query(default=None),
+) -> dict[str, Any]:
+    qa_strict = settings.qa_strict if strict is None else strict
+    request = payload or TelegramExportRequest()
+    return service.export_to_telegram(
+        user=auth.user,
+        workspace=auth.workspace,
+        job_id=job_id,
+        variant=variant,
+        qa_strict=qa_strict,
+        chat_id=request.chat_id,
+    )

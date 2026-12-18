@@ -69,7 +69,11 @@ def test_real_authorize_url_contains_pkce_and_offline_params() -> None:
 
 
 def test_google_login_requires_configuration(tmp_path: Path) -> None:
-    with fake_client(tmp_path / "ws") as (client, _oauth, _drive):
+    with fake_client(
+        tmp_path / "ws",
+        google_client_id="",
+        google_client_secret="",
+    ) as (client, _oauth, _drive):
         response = client.get("/auth/google/login", follow_redirects=False)
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "google_not_configured"
