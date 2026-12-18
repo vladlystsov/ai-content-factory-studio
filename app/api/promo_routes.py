@@ -34,6 +34,7 @@ def generate_promo(
         "path": bundle.path,
         "manifest": bundle.manifest.model_dump(mode="json"),
         "sync": bundle.sync.to_dict() if bundle.sync is not None else None,
+        "meta": bundle.meta,
     }
 
 
@@ -52,4 +53,5 @@ def get_promo(
         "promo": bundle.plan.model_dump(mode="json", by_alias=True),
         "path": bundle.path,
         "manifest": bundle.manifest.model_dump(mode="json"),
+        "meta": bundle.meta,
     }

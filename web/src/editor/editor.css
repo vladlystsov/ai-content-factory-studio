@@ -1802,6 +1802,25 @@
   gap: 4px;
 }
 
+.editor-promo-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+  background: rgba(95, 227, 208, 0.05);
+  color: var(--muted, #8e9aa8);
+  font-size: 9px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.editor-promo-source span:first-child {
+  color: #bff5ee;
+  font-weight: 600;
+}
+
 .editor-promo-field {
   display: flex;
   flex-direction: column;

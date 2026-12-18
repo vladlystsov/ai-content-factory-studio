@@ -19,7 +19,6 @@ import type {
   FootagePlanRequest,
   PreviewData,
   PromoBundle,
-  PromoPlan,
   RenderReportResponse,
   RenderRequest,
   StylePreset,
@@ -74,7 +73,7 @@ export type EditorDataSource = {
     variant: number,
     options?: { strict?: boolean; chatId?: string | null },
   ): Promise<ExportTelegramResponse>;
-  getPromo(trackId: string): Promise<PromoPlan | null>;
+  getPromo(trackId: string): Promise<PromoBundle | null>;
   generatePromo(trackId: string, platform?: string): Promise<PromoBundle>;
 };
 
@@ -133,7 +132,7 @@ const liveEditorDataSource: EditorDataSource = {
     api.exportRenderTelegram(jobId, variant, options),
   getPromo: async (trackId) => {
     try {
-      return (await api.getPromo(trackId)).promo;
+      return await api.getPromo(trackId);
     } catch (err) {
       if (err instanceof ApiError && err.code === "promo_not_found") return null;
       throw err;

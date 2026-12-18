@@ -22,6 +22,8 @@ def fake_client(
 ) -> Iterator[tuple[TestClient, FakeOAuth, FakeDrive]]:
     oauth_client = oauth or FakeOAuth()
     fake_drive = drive or FakeDrive()
+    # Tests must never reach a real LLM endpoint, even if a local .env enables one.
+    settings_kwargs.setdefault("llm_provider", "none")
     settings = Settings(workspace_root=workspace_root, env="test", **settings_kwargs)
     app = create_app(settings, oauth=oauth_client, drive_factory=fake_drive.client)
     with TestClient(app) as client:

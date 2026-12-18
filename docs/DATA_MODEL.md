@@ -662,6 +662,12 @@ Enhanced:
 }
 ```
 
+Рядом с планом хранится sidecar `tracks/<track_id>/promo_meta.json` с метаданными
+генерации: `source` (`ollama|deterministic`), `provider`, `model`, `platform`, `skills`
+(`moment_analyst`, `promo_producer`, `plan_critic` — `source`, `provider`, `model`,
+`attempts`, `revisions`, `error?`), `validation`, `created_at`. API `GET/POST promo`
+возвращает его в поле `meta`.
+
 ---
 
 ## 4. Версионирование и миграции

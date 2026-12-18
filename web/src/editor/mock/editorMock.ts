@@ -799,7 +799,21 @@ export function createMockEditorDataSource(): EditorDataSource {
     },
     async getPromo(trackId) {
       const promo = promoByTrack.get(trackId);
-      return promo ? clone(promo) : null;
+      if (!promo) return null;
+      return {
+        promo: clone(promo),
+        path: `tracks/${trackId}/promo_plan.json`,
+        meta: {
+          schema_version: 1,
+          track_id: trackId,
+          platform: "reels",
+          source: "deterministic",
+          provider: "deterministic",
+          model: null,
+          skills: {},
+          validation: { ...promo.validation },
+        },
+      };
     },
     async generatePromo(trackId, platform = "reels"): Promise<PromoBundle> {
       const promo = demoPromoPlan(trackId, platform);
@@ -809,6 +823,16 @@ export function createMockEditorDataSource(): EditorDataSource {
         path: `tracks/${trackId}/promo_plan.json`,
         manifest: undefined,
         sync: null,
+        meta: {
+          schema_version: 1,
+          track_id: trackId,
+          platform,
+          source: "deterministic",
+          provider: "deterministic",
+          model: null,
+          skills: {},
+          validation: { ...promo.validation },
+        },
       };
     },
   };

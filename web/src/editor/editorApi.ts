@@ -478,11 +478,33 @@ export type PromoPlan = {
   validation: PromoValidation;
 };
 
+export type PromoSkillMeta = {
+  source: string;
+  provider?: string | null;
+  model?: string | null;
+  attempts?: number;
+  revisions?: number;
+  error?: string | null;
+};
+
+export type PromoMeta = {
+  schema_version?: number;
+  track_id?: string;
+  platform?: string;
+  source?: string;
+  provider?: string | null;
+  model?: string | null;
+  skills?: Record<string, PromoSkillMeta>;
+  validation?: Partial<Record<"schema" | "rules" | "critic", string>>;
+  created_at?: string;
+};
+
 export type PromoBundle = {
   promo: PromoPlan;
   path: string;
   manifest?: ProjectManifest;
   sync?: SyncOutcome | null;
+  meta?: PromoMeta | null;
 };
 
 export type ExportDriveResponse = {

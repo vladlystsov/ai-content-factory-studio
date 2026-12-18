@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, type PromoPlan } from "./editorApi";
+import { errorText, type PromoMeta, type PromoPlan } from "./editorApi";
 
 export type PromoPanelProps = {
   trackId: string | null;
@@ -16,6 +16,7 @@ const PLATFORMS = [
 
 export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) {
   const [promo, setPromo] = useState<PromoPlan | null>(null);
+  const [promoMeta, setPromoMeta] = useState<PromoMeta | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -27,6 +28,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
   useEffect(() => {
     if (!trackId) {
       setPromo(null);
+      setPromoMeta(null);
       setError(null);
       setLoading(false);
       return;
@@ -37,8 +39,10 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     setNotice(null);
     void dataSource
       .getPromo(trackId)
-      .then((plan) => {
-        if (!cancelled) setPromo(plan);
+      .then((bundle) => {
+        if (cancelled) return;
+        setPromo(bundle?.promo ?? null);
+        setPromoMeta(bundle?.meta ?? null);
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(errorText(err));
@@ -64,6 +68,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     try {
       const bundle = await dataSource.generatePromo(trackId, platform);
       setPromo(bundle.promo);
+      setPromoMeta(bundle.meta ?? null);
       setNotice("Промо-план сгенерирован и сохранён в трек.");
       onChanged?.();
     } catch (err) {
@@ -88,6 +93,14 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     validation.schema === "pass" &&
     validation.rules === "pass" &&
     validation.critic === "pass";
+  const sourceLabel = promoMeta
+    ? promoMeta.source === "ollama" || promoMeta.source === "llm"
+      ? `LLM · ${promoMeta.provider || "ollama"}${promoMeta.model ? ` · ${promoMeta.model}` : ""}`
+      : promoMeta.source === "deterministic"
+        ? "детерминированный план"
+        : promoMeta.source || "неизвестно"
+    : null;
+  const skillSteps = promoMeta?.skills ? Object.keys(promoMeta.skills) : [];
 
   return (
     <div className="editor-inspector-block editor-m5" aria-label="Промо-план">
@@ -189,6 +202,20 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
                   critic {validation?.critic ?? "—"}
                 </span>
               </div>
+
+              {sourceLabel && (
+                <div className="editor-promo-source">
+                  <span>
+                    Источник: {sourceLabel}
+                    {promoMeta?.platform ? ` · ${promoMeta.platform}` : ""}
+                  </span>
+                  {skillSteps.length > 0 && (
+                    <span title={skillSteps.map((step) => `${step}: ${promoMeta?.skills?.[step]?.source ?? "—"}`).join("; ")}>
+                      шаги: {skillSteps.join(" → ")}
+                    </span>
+                  )}
+                </div>
+              )}
 
               <div className="editor-promo-field">
                 <div className="editor-promo-field-head">
