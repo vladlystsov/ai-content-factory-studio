@@ -376,8 +376,8 @@
   ],
   "lyrics": {
     "document_id": "l1",
-    "path": "lyrics/lyrics.json",
-    "lrc_path": "lyrics/lyrics.lrc",
+    "path": "lyrics/t1/lyrics.json",
+    "lrc_path": "lyrics/t1/lyrics.lrc",
     "version": 3
   },
   "edl": {
@@ -467,10 +467,19 @@
   "flags": {
     "low_confidence_lines": [],
     "unknown_words": [],
-    "too_fast_lines": []
+    "too_fast_lines": [],
+    "too_long_lines": [],
+    "overlapping_lines": [],
+    "empty_lines": [],
+    "approximate_lines": []
   }
 }
 ```
+
+MVP-хранение LRC — файловое: `lyrics/<track_id>/lyrics.json` (источник истины),
+`lyrics/<track_id>/lyrics.lrc` (производный interchange), бэкапы
+`lyrics/<track_id>/lyrics.v<N>.json`; `project.json -> lyrics` хранит `LyricsRef` активного
+трека. Таблицы `2.9–2.11` остаются целевой схемой для будущей миграции в БД.
 
 ### 3.4 LRC
 

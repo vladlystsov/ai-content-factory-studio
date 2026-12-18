@@ -8,6 +8,7 @@ from app.auth.google import OAuthError
 from app.drive.client import DriveAuthError, DriveError
 from app.drive.service import DriveNotConnected, DriveReauthRequired
 from app.jobs.service import JobNotFound, JobValidationError
+from app.lyrics.errors import LyricsFormatError, LyricsNotFound, LyricsValidationError
 from app.projects.service import ProjectCorruptError, ProjectNotFound, ProjectValidationError
 from app.tracks.service import AnalysisNotFound, TrackNotFound, TrackValidationError
 
@@ -84,3 +85,15 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(JobValidationError)
     async def _job_validation(_request: Request, exc: JobValidationError) -> JSONResponse:
         return _response(400, "invalid_job", str(exc))
+
+    @app.exception_handler(LyricsNotFound)
+    async def _lyrics_not_found(_request: Request, _exc: LyricsNotFound) -> JSONResponse:
+        return _response(404, "lyrics_not_found", "Текст трека ещё не сохранён")
+
+    @app.exception_handler(LyricsValidationError)
+    async def _lyrics_validation(_request: Request, exc: LyricsValidationError) -> JSONResponse:
+        return _response(400, "invalid_lyrics", str(exc))
+
+    @app.exception_handler(LyricsFormatError)
+    async def _lyrics_format(_request: Request, exc: LyricsFormatError) -> JSONResponse:
+        return _response(400, "invalid_lyrics_format", str(exc))

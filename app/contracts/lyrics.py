@@ -51,6 +51,10 @@ class LyricsFlags(ACFModel):
     low_confidence_lines: list[int] = Field(default_factory=list)
     unknown_words: list[str] = Field(default_factory=list)
     too_fast_lines: list[int] = Field(default_factory=list)
+    too_long_lines: list[int] = Field(default_factory=list)
+    overlapping_lines: list[int] = Field(default_factory=list)
+    empty_lines: list[int] = Field(default_factory=list)
+    approximate_lines: list[int] = Field(default_factory=list)
 
 
 class LyricsDocument(ACFModel):

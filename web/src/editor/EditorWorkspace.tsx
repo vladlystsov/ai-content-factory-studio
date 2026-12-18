@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ProjectManifest } from "../api";
+import { LrcStudio } from "./LrcStudio";
 import "./editor.css";
 
 /**
@@ -28,7 +29,14 @@ const TIMELINE_LANES = [
   { id: "video", label: "video", hint: "Видео-сегменты EDL" },
 ];
 
-export function EditorWorkspace({ projectId, manifest, onClose }: EditorWorkspaceProps) {
+export function EditorWorkspace({
+  projectId,
+  manifest,
+  onClose,
+  onManifest,
+  onChanged,
+}: EditorWorkspaceProps) {
+  const [tab, setTab] = useState<string>(manifest.track ? "Lyrics" : "Track");
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -65,8 +73,9 @@ export function EditorWorkspace({ projectId, manifest, onClose }: EditorWorkspac
       </header>
 
       <div className="editor-note">
-        Каркас рабочей области. UI-трек ведёт <strong>@Himax94</strong> в{" "}
-        <code>web/src/editor/**</code>; контракт и план — <code>docs/EDITOR_UI_CONTRACT.md</code>.
+        M3: LRC Studio — вкладка <strong>Lyrics</strong> в инспекторе (список строк, активная
+        строка, seek/play, импорт и экспорт). UI-трек ведёт <strong>@Himax94</strong> в{" "}
+        <code>web/src/editor/**</code>; контракт — <code>docs/EDITOR_UI_CONTRACT.md</code>.
       </div>
 
       <div className="editor-body">
@@ -124,47 +133,60 @@ export function EditorWorkspace({ projectId, manifest, onClose }: EditorWorkspac
 
         <aside className="editor-inspector" aria-label="Инспектор">
           <div className="editor-tabs" role="tablist" aria-label="Панели инспектора">
-            {INSPECTOR_TABS.map((tab, index) => (
-              <span
-                key={tab}
+            {INSPECTOR_TABS.map((item) => (
+              <button
+                key={item}
+                type="button"
                 role="tab"
-                aria-selected={index === 0}
-                className={`editor-tab${index === 0 ? " editor-tab-active" : ""}`}
+                aria-selected={tab === item}
+                className={`editor-tab${tab === item ? " editor-tab-active" : ""}`}
+                onClick={() => setTab(item)}
               >
-                {tab}
-              </span>
+                {item}
+              </button>
             ))}
           </div>
           <div className="editor-inspector-body">
-            <div className="editor-inspector-block">
-              <div className="editor-section-title">Track</div>
-              <dl className="editor-kv">
-                <div>
-                  <dt>BPM</dt>
-                  <dd>{track?.bpm ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Key</dt>
-                  <dd>{track?.key ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Genre</dt>
-                  <dd>{track?.genre ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Mood</dt>
-                  <dd>{track?.mood ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt>Analysis</dt>
-                  <dd>{manifest.analysis ? `v${manifest.analysis.version}` : "нет"}</dd>
-                </div>
-              </dl>
-            </div>
-            <div className="editor-inspector-block editor-placeholder-muted">
-              Панели Lyrics, Style, Footage и QA будут наполняться по мере готовности API
-              (см. контракт).
-            </div>
+            {tab === "Track" && (
+              <div className="editor-inspector-block">
+                <div className="editor-section-title">Track</div>
+                <dl className="editor-kv">
+                  <div>
+                    <dt>BPM</dt>
+                    <dd>{track?.bpm ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Key</dt>
+                    <dd>{track?.key ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Genre</dt>
+                    <dd>{track?.genre ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Mood</dt>
+                    <dd>{track?.mood ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Analysis</dt>
+                    <dd>{manifest.analysis ? `v${manifest.analysis.version}` : "нет"}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+            {tab === "Lyrics" && (
+              <LrcStudio
+                projectId={projectId}
+                manifest={manifest}
+                onManifest={onManifest}
+                onChanged={onChanged}
+              />
+            )}
+            {tab !== "Track" && tab !== "Lyrics" && (
+              <div className="editor-inspector-block editor-placeholder-muted">
+                Панель {tab} будет наполняться по мере готовности API (см. контракт).
+              </div>
+            )}
           </div>
         </aside>
       </div>
