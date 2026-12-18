@@ -3,6 +3,7 @@ import {
   ApiError,
   createProject,
   deleteProject,
+  downloadDiagnosticsExport,
   formatBytes,
   getProject,
   listProjects,
@@ -25,6 +26,8 @@ import {
   type StorageOverview,
   type SyncOutcome,
 } from "./api";
+import { Onboarding, ONBOARDING_DONE_KEY, ONBOARDING_STEP_KEY } from "./Onboarding";
+import { SettingsPanel } from "./SettingsPanel";
 import { TrackPanel } from "./TrackPanel";
 import { EditorWorkspace } from "./editor/EditorWorkspace";
 
@@ -80,6 +83,14 @@ function errorText(err: unknown): string {
   return "Неизвестная ошибка";
 }
 
+function readOnboardingDone(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_DONE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function syncLabel(project: ProjectSummary): string {
   if (
     project.sync_status === "local" &&
@@ -126,7 +137,16 @@ function DiagnosticsPanel({
       <div className="panel">
         <div className="panel-head">
           <h2>Окружение</h2>
-          <span className="panel-meta">{diagnostics?.platform ?? "—"}</span>
+          <div className="panel-head-actions">
+            <span className="panel-meta">{diagnostics?.platform ?? "—"}</span>
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={downloadDiagnosticsExport}
+            >
+              Скачать диагностику
+            </button>
+          </div>
         </div>
         {diagnostics ? (
           <ul className="check-list">
@@ -195,7 +215,7 @@ function LoginPanel({
     <>
       <section className="hero">
         <div>
-          <div className="eyebrow">M2 · Import + Analysis</div>
+          <div className="eyebrow">ACF Studio · local-first · M6</div>
           <h1>Войдите, чтобы начать работу над промо-роликами</h1>
           <p className="hero-text">
             Загружайте треки, анализируйте BPM, тональность, энергию, секции, жанр и настроение
@@ -588,6 +608,10 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [onboardingDone, setOnboardingDone] = useState<boolean>(() => readOnboardingDone());
+  const authenticated = me?.authenticated === true;
+  const driveConnected = me?.drive.connected === true;
+  const isGoogleUser = authenticated && me?.user?.is_local === false;
 
   const loadWorkspaceData = useCallback(async () => {
     const currentMe = await loadMe();
@@ -624,6 +648,17 @@ function App() {
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    // Existing users with projects should not be forced through the first-run wizard.
+    if (!authenticated || onboardingDone || projects.length === 0) return;
+    try {
+      window.localStorage.setItem(ONBOARDING_DONE_KEY, "1");
+    } catch {
+      // ignore storage errors
+    }
+    setOnboardingDone(true);
+  }, [authenticated, onboardingDone, projects.length]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -795,10 +830,30 @@ function App() {
       .catch((err) => setNotice({ kind: "error", text: errorText(err) }));
   }, [selectedId, reloadAfterChange, openProject]);
 
+  const finishOnboarding = useCallback(() => {
+    try {
+      window.localStorage.setItem(ONBOARDING_DONE_KEY, "1");
+      window.localStorage.removeItem(ONBOARDING_STEP_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setOnboardingDone(true);
+  }, []);
+
+  const restartOnboarding = useCallback(() => {
+    try {
+      window.localStorage.removeItem(ONBOARDING_DONE_KEY);
+      window.localStorage.removeItem(ONBOARDING_STEP_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setSelectedId(null);
+    setDetail(null);
+    setShowNew(false);
+    setOnboardingDone(false);
+  }, []);
+
   const backendOk = health?.status === "ok";
-  const authenticated = me?.authenticated === true;
-  const driveConnected = me?.drive.connected === true;
-  const isGoogleUser = authenticated && me?.user?.is_local === false;
 
   return (
     <div className="app-shell">
@@ -817,6 +872,9 @@ function App() {
             </a>
             <a className="nav-item" href="#storage">
               Хранилище
+            </a>
+            <a className="nav-item" href="#settings">
+              Настройки
             </a>
             <a className="nav-item" href="#diagnostics">
               Диагностика
@@ -862,8 +920,9 @@ function App() {
       <main className="content">
         {backendError && (
           <div className="alert alert-error">
-            <strong>Backend недоступен.</strong> Запусти <code>uvicorn app.main:app --reload</code> в
-            корне репозитория и нажми «Обновить». <span className="alert-detail">{backendError}</span>
+            <strong>Backend недоступен.</strong> Запусти <code>scripts\run.ps1</code> (или{" "}
+            <code>uvicorn app.main:app --reload</code>) в корне репозитория и нажми «Обновить».{" "}
+            <span className="alert-detail">{backendError}</span>
           </div>
         )}
 
@@ -923,7 +982,7 @@ function App() {
 
             <section className="hero hero-compact">
               <div>
-                <div className="eyebrow">M2 · Import + Analysis</div>
+                <div className="eyebrow">ACF Studio · local-first · M6</div>
                 <h1>Проекты</h1>
                 <p className="hero-text">
                   Каждый проект — это папка с переносимым <code>project.json</code> и материалами.
@@ -1038,6 +1097,11 @@ function App() {
               </section>
             )}
 
+            <SettingsPanel
+              onChanged={() => void refreshAll()}
+              onRestartOnboarding={restartOnboarding}
+            />
+
             <section className="panel" id="projects">
               <div className="panel-head">
                 <h2>Проекты</h2>
@@ -1121,6 +1185,19 @@ function App() {
 
         <DiagnosticsPanel diagnostics={diagnostics} loading={loading} meta={meta} />
       </main>
+
+      {authenticated && !onboardingDone && (
+        <Onboarding
+          me={me}
+          diagnostics={diagnostics}
+          loading={loading}
+          projectsCount={projects.length}
+          busy={busy}
+          onRefresh={refreshAll}
+          onCreateProject={() => setShowNew(true)}
+          onFinish={finishOnboarding}
+        />
+      )}
 
       {showNew && (
         <NewProjectModal

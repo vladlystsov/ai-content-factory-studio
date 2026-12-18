@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -19,6 +21,7 @@ from app.api.project_routes import router as project_router
 from app.api.promo_routes import router as promo_router
 from app.api.render_routes import router as render_router
 from app.api.routes import router
+from app.api.settings_routes import router as settings_router
 from app.api.style_routes import router as style_router
 from app.api.track_routes import router as track_router
 from app.auth.google import GoogleOAuthClient
@@ -34,6 +37,8 @@ from app.footage.handler import (
 from app.jobs.runtime import JobRuntime
 from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
+from app.services.logs import setup_logging
+from app.services.settings_store import apply_overrides
 from app.tracks.handler import make_analyze_track_handler
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -49,6 +54,8 @@ def create_app(
 ) -> FastAPI:
     app_settings = settings or get_settings()
     app_settings.workspace_root.mkdir(parents=True, exist_ok=True)
+    setup_logging(app_settings)
+    apply_overrides(app_settings)
 
     if database is not None:
         db = database
@@ -122,10 +129,30 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    access_logger = logging.getLogger("acf.access")
+
+    @app.middleware("http")
+    async def _log_requests(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        started = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = (time.perf_counter() - started) * 1000
+        # Only the path is logged (never query strings or headers) to avoid leaking tokens.
+        access_logger.info(
+            "%s %s -> %s (%.0f ms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
+        return response
+
     register_exception_handlers(app)
     app.include_router(router)
     app.include_router(auth_router)
     app.include_router(api_auth_router)
+    app.include_router(settings_router)
     app.include_router(project_router)
     app.include_router(asset_router)
     app.include_router(track_router)

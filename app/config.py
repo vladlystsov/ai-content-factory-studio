@@ -97,6 +97,14 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = Field(default=None, validation_alias=_env("TELEGRAM_BOT_TOKEN"))
     telegram_chat_id: str | None = Field(default=None, validation_alias=_env("TELEGRAM_CHAT_ID"))
 
+    # M6 packaging / onboarding
+    content_language: Literal["auto", "ru", "en"] = Field(
+        default="auto", validation_alias=_env("CONTENT_LANGUAGE")
+    )
+    log_level: str = Field(default="INFO", validation_alias=_env("LOG_LEVEL"))
+    log_max_bytes: int = Field(default=2 * 1024 * 1024, gt=0, validation_alias=_env("LOG_MAX_BYTES"))
+    log_backups: int = Field(default=3, ge=0, le=20, validation_alias=_env("LOG_BACKUPS"))
+
     @field_validator(
         "google_client_id",
         "google_client_secret",

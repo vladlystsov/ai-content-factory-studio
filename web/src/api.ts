@@ -17,6 +17,8 @@ export type DiagnosticCheck = {
 export type Diagnostics = {
   status: "ok" | "warn" | "error" | string;
   platform: string;
+  generated_at?: string;
+  workspace_root?: string;
   checks: DiagnosticCheck[];
 };
 
@@ -497,6 +499,95 @@ export function refreshDrive(): Promise<DriveRefresh> {
 
 export function loadStorage(): Promise<StorageOverview> {
   return getJson<StorageOverview>("/api/storage");
+}
+
+// ---------------------------------------------------------------------- M6: settings, cache, logs
+export type SettingsValues = {
+  render_encoder: "auto" | "nvenc" | "libx264";
+  qa_strict: boolean;
+  llm_provider: "none" | "ollama" | "groq";
+  llm_model: string;
+  ollama_url: string;
+  content_language: "auto" | "ru" | "en";
+};
+
+export type SettingsUpdate = {
+  [K in keyof SettingsValues]?: SettingsValues[K] | null;
+};
+
+export type EffectiveSettings = {
+  schema_version: number;
+  workspace_root: string;
+  env: string;
+  host: string;
+  port: number;
+  effective: SettingsValues;
+  overrides: Partial<SettingsValues>;
+  sources: Record<keyof SettingsValues, "env" | "override" | string>;
+  baseline: SettingsValues;
+  capabilities: {
+    google_configured: boolean;
+    telegram_configured: boolean;
+    local_mode_enabled: boolean;
+    drive_scope: string;
+    drive_root_folder: string;
+    genre_classifier: string;
+    llm_provider: string;
+    content_language: string;
+  };
+  settings_file: string;
+};
+
+export type CacheInfo = {
+  path: string;
+  size_bytes: number;
+  files: number;
+};
+
+export type CacheClearResult = {
+  path: string;
+  freed_bytes: number;
+  size_bytes: number;
+};
+
+export type LogsTail = {
+  path: string;
+  size_bytes: number;
+  lines: string[];
+  error?: string;
+};
+
+export function loadEffectiveSettings(): Promise<EffectiveSettings> {
+  return getJson<EffectiveSettings>("/api/settings/effective");
+}
+
+export function updateSettings(body: SettingsUpdate): Promise<EffectiveSettings> {
+  return request<EffectiveSettings>("/api/settings", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function resetSettings(): Promise<EffectiveSettings> {
+  return request<EffectiveSettings>("/api/settings/reset", { method: "POST" });
+}
+
+export function loadCacheInfo(): Promise<CacheInfo> {
+  return getJson<CacheInfo>("/api/settings/cache");
+}
+
+export function clearCache(): Promise<CacheClearResult> {
+  return request<CacheClearResult>("/api/settings/cache/clear", { method: "POST" });
+}
+
+export function loadLogs(lines = 200): Promise<LogsTail> {
+  return getJson<LogsTail>(`/api/settings/logs?lines=${encodeURIComponent(String(lines))}`);
+}
+
+export const DIAGNOSTICS_EXPORT_URL = "/api/settings/logs/export";
+
+export function downloadDiagnosticsExport(): void {
+  window.location.assign(DIAGNOSTICS_EXPORT_URL);
 }
 
 // ---------------------------------------------------------------------- M2 API calls

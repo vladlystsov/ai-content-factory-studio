@@ -5,7 +5,11 @@ import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+import httpx
 
 from app.config import Settings
 from app.media.tools import find_ffmpeg_tool
@@ -163,7 +167,152 @@ def _check_token_key(settings: Settings) -> CheckResult:
     )
 
 
-def run_diagnostics(settings: Settings) -> dict:
+def _check_llm(settings: Settings) -> CheckResult:
+    provider = (settings.llm_provider or "none").strip().lower()
+    if provider in {"", "none", "off", "disabled"}:
+        return CheckResult(
+            id="llm.provider",
+            label="LLM (promo skills)",
+            status="warn",
+            detail="LLM disabled; promo plans use the deterministic fallback",
+        )
+    if provider != "ollama":
+        return CheckResult(
+            id="llm.provider",
+            label="LLM (promo skills)",
+            status="warn",
+            detail=f"provider '{provider}' is configured but only ollama is supported",
+        )
+    url = settings.ollama_url.rstrip("/")
+    try:
+        response = httpx.get(
+            f"{url}/api/tags", timeout=min(3.0, settings.llm_timeout_sec)
+        )
+        response.raise_for_status()
+        data = response.json()
+    except Exception as exc:  # noqa: BLE001 - diagnostics must never raise
+        return CheckResult(
+            id="llm.ollama",
+            label="Ollama",
+            status="warn",
+            detail=f"not reachable at {url}: {exc}",
+        )
+    models = [
+        str(item.get("name"))
+        for item in data.get("models", [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    if models and settings.llm_model not in models:
+        available = ", ".join(models[:5])
+        return CheckResult(
+            id="llm.ollama",
+            label="Ollama",
+            status="warn",
+            detail=f"model '{settings.llm_model}' is not pulled (available: {available})",
+            path=url,
+        )
+    return CheckResult(
+        id="llm.ollama",
+        label="Ollama",
+        status="ok",
+        detail=f"reachable, model '{settings.llm_model}'",
+        path=url,
+    )
+
+
+def _check_render_encoder(settings: Settings) -> CheckResult:
+    executable = find_ffmpeg_tool("ffmpeg", settings.ffmpeg_path)
+    if executable is None:
+        return CheckResult(
+            id="render.encoder",
+            label="Video encoder",
+            status="error",
+            detail="ffmpeg not found; rendering is unavailable",
+        )
+    try:
+        completed = subprocess.run(
+            [str(executable), "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return CheckResult(
+            id="render.encoder",
+            label="Video encoder",
+            status="warn",
+            detail=f"failed to list encoders: {exc}",
+        )
+    has_nvenc = "h264_nvenc" in (completed.stdout or "")
+    requested = (settings.render_encoder or "auto").strip().lower()
+    if requested == "nvenc" and not has_nvenc:
+        return CheckResult(
+            id="render.encoder",
+            label="Video encoder",
+            status="error",
+            detail="ACF_RENDER_ENCODER=nvenc, but this ffmpeg build has no h264_nvenc",
+        )
+    if has_nvenc:
+        return CheckResult(
+            id="render.encoder",
+            label="Video encoder",
+            status="ok",
+            detail=f"h264_nvenc available (requested: {requested})",
+        )
+    return CheckResult(
+        id="render.encoder",
+        label="Video encoder",
+        status="warn",
+        detail=f"h264_nvenc unavailable; libx264 CPU fallback will be used (requested: {requested})",
+    )
+
+
+def _check_telegram(settings: Settings) -> CheckResult:
+    configured = bool(settings.telegram_bot_token and settings.telegram_chat_id)
+    return CheckResult(
+        id="export.telegram",
+        label="Telegram export",
+        status="ok" if configured else "warn",
+        detail=(
+            "bot token and chat id are configured"
+            if configured
+            else "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are not set"
+        ),
+    )
+
+
+def _directory_size(path: Path) -> int:
+    total = 0
+    if not path.is_dir():
+        return total
+    for child in path.rglob("*"):
+        try:
+            if child.is_file():
+                total += child.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _check_cache(settings: Settings) -> CheckResult:
+    cache = settings.workspace_root / "cache"
+    size = _directory_size(cache)
+    size_gb = size / (1024**3)
+    status = "ok" if size_gb < 10 else "warn"
+    detail = f"{size_gb:.2f} GB in local cache"
+    if status == "warn":
+        detail += "; clear it from Settings if disk space is low"
+    return CheckResult(
+        id="storage.cache",
+        label="Local cache",
+        status=status,
+        detail=detail,
+        path=str(cache),
+    )
+
+
+def run_diagnostics(settings: Settings) -> dict[str, Any]:
     """Inspect local environment and return a JSON-serializable report."""
     checks: list[CheckResult] = [
         CheckResult(
@@ -175,9 +324,13 @@ def run_diagnostics(settings: Settings) -> dict:
         _check_ffmpeg("ffmpeg", settings.ffmpeg_path),
         _check_ffmpeg("ffprobe", settings.ffprobe_path),
         _check_nvidia(),
+        _check_render_encoder(settings),
         _check_workspace(settings.workspace_root),
+        _check_cache(settings),
         _check_google(settings),
         _check_token_key(settings),
+        _check_llm(settings),
+        _check_telegram(settings),
     ]
 
     if any(check.status == "error" for check in checks):
@@ -190,5 +343,7 @@ def run_diagnostics(settings: Settings) -> dict:
     return {
         "status": overall,
         "platform": platform.platform(),
+        "generated_at": datetime.now(UTC).isoformat(),
+        "workspace_root": str(settings.workspace_root),
         "checks": [asdict(check) for check in checks],
     }
