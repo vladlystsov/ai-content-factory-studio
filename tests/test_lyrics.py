@@ -184,10 +184,38 @@ def test_lyrics_get_save_roundtrip_manifest_and_export(tmp_path: Path) -> None:
         assert "Dialogue: 0,0:00:04.50,0:00:07.00,Default,,0,0,0,,вторая строка (правка)" in ass_export.text
         assert f"lyrics-{track_id[:8]}.ass" in ass_export.headers["content-disposition"]
 
-        # Manifest persisted on disk.
+        # Export can be imported back (LRC and SRT round-trip).
+        # LRC has no per-line end tag: the parser derives end_ms from the next line.
+        lrc_roundtrip = client.post(
+            f"/api/tracks/{track_id}/lyrics/import",
+            files={"file": ("roundtrip.lrc", lrc_export.content, "text/plain")},
+        )
+        assert lrc_roundtrip.status_code == 200, lrc_roundtrip.text
+        roundtrip_lines = lrc_roundtrip.json()["lyrics"]["lines"]
+        assert [line["start_ms"] for line in roundtrip_lines] == [1000, 4500]
+        assert [line["text"] for line in roundtrip_lines] == [
+            "первая строка",
+            "вторая строка (правка)",
+        ]
+        assert all(line["end_ms"] > line["start_ms"] for line in roundtrip_lines)
+        assert lrc_roundtrip.json()["lyrics"]["version"] == 3
+
+        srt_roundtrip = client.post(
+            f"/api/tracks/{track_id}/lyrics/import",
+            files={"file": ("roundtrip.srt", srt_export.content, "text/plain")},
+        )
+        assert srt_roundtrip.status_code == 200, srt_roundtrip.text
+        srt_lines = srt_roundtrip.json()["lyrics"]["lines"]
+        assert [(line["start_ms"], line["end_ms"], line["text"]) for line in srt_lines] == [
+            (1000, 4000, "первая строка"),
+            (4500, 7000, "вторая строка (правка)"),
+        ]
+        assert srt_roundtrip.json()["lyrics"]["version"] == 4
+
+        # Manifest persisted on disk with the latest version.
         manifest_file = project_dir / "project.json"
         manifest_json = json.loads(manifest_file.read_text(encoding="utf-8"))
-        assert manifest_json["lyrics"]["version"] == 2
+        assert manifest_json["lyrics"]["version"] == 4
 
         # Unknown track and bad format.
         assert client.get("/api/tracks/unknown/lyrics").status_code == 404
