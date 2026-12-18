@@ -19,6 +19,7 @@ from app.footage.errors import (
 from app.jobs.service import JobNotFound, JobValidationError
 from app.lyrics.errors import LyricsFormatError, LyricsNotFound, LyricsValidationError
 from app.projects.service import ProjectCorruptError, ProjectNotFound, ProjectValidationError
+from app.promo.errors import PromoNotFound, PromoValidationError
 from app.render.errors import RenderNotFound, RenderValidationError
 from app.tracks.service import AnalysisNotFound, TrackNotFound, TrackValidationError
 
@@ -143,3 +144,11 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(RenderValidationError)
     async def _render_validation(_request: Request, exc: RenderValidationError) -> JSONResponse:
         return _response(400, "invalid_render", str(exc))
+
+    @app.exception_handler(PromoNotFound)
+    async def _promo_not_found(_request: Request, _exc: PromoNotFound) -> JSONResponse:
+        return _response(404, "promo_not_found", "Промо-план не найден")
+
+    @app.exception_handler(PromoValidationError)
+    async def _promo_validation(_request: Request, exc: PromoValidationError) -> JSONResponse:
+        return _response(400, "invalid_promo", str(exc))
