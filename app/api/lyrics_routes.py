@@ -128,15 +128,22 @@ def generate_lyrics(
 
 @router.get("/lyrics/transcribers")
 def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
+    has_model = bool((settings.whisper_model_path or "").strip())
     return {
         "default": settings.lyrics_transcriber,
         "items": [
-            {"id": "draft", "label": "Draft (тайминг по секциям)", "available": True},
+            {"id": "draft", "label": "Draft (тайминг по секциям/тексту)", "available": True},
             {
                 "id": "faster-whisper",
-                "label": "Faster-Whisper (локальная модель)",
-                "available": bool((settings.whisper_model_path or "").strip()),
+                "label": "Faster-Whisper (распознавание аудио)",
+                "available": has_model,
                 "requires_model_path": True,
+            },
+            {
+                "id": "align",
+                "label": "Align (текст + тайминги Whisper)",
+                "available": True,
+                "requires_model_path": False,
             },
         ],
     }
