@@ -218,6 +218,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
 
@@ -323,6 +324,24 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     : "";
   const previewVideoUrl = (previewMode === "render" && renderedVideoUrl) ? renderedVideoUrl : timelineVideoUrl;
 
+  const activeOverlays = useMemo(() => {
+    if (previewMode === "render" && renderedVideoUrl) return [];
+    const out: Array<{ id: string; src: string; inSec: number; start: number; end: number }> = [];
+    for (let ti = 1; ti < videoTracks.length; ti++) {
+      const trackUiId = `vtrack-${ti}`;
+      const hidden = tracks.find((t) => t.id === trackUiId)?.hidden;
+      if (hidden) continue;
+      for (let si = 0; si < (videoTracks[ti].segments ?? []).length; si++) {
+        const seg = videoTracks[ti].segments[si];
+        if (playhead < seg.timeline_start || playhead >= seg.timeline_end) continue;
+        const src = preview?.proxy_urls?.[seg.asset_id] || footage.find((f) => f.asset_id === seg.asset_id)?.stream_url || "";
+        if (!src) continue;
+        out.push({ id: `ov-${ti}-${si}-${seg.asset_id}`, src, inSec: seg.in ?? 0, start: seg.timeline_start, end: seg.timeline_end });
+      }
+    }
+    return out;
+  }, [previewMode, renderedVideoUrl, videoTracks, tracks, playhead, preview?.proxy_urls, footage]);
+
   const segmentOffset = (seg: typeof currentSegment, abs: number) => {
     if (!seg) return 0;
     const local = Math.max(0, abs - seg.timeline_start);
@@ -404,6 +423,25 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (v.readyState >= 1) sync();
     else v.addEventListener("loadedmetadata", sync, { once: true });
   }, [previewVideoUrl, currentSegment?.asset_id, currentSegment?.timeline_start, previewMode, renderedVideoUrl]);
+
+  // sync overlay videos (skeleton preview composition)
+  useEffect(() => {
+    for (const ov of activeOverlays) {
+      const el = overlayRefs.current[ov.id];
+      if (!el) continue;
+      const want = (ov.inSec ?? 0) + Math.max(0, playhead - ov.start);
+      if (Math.abs((el.currentTime || 0) - want) > 0.35) {
+        try { el.currentTime = Math.max(0, want); } catch { /* ignore */ }
+      }
+      if (playing) void el.play().catch(() => undefined);
+      else el.pause();
+    }
+    // pause removed overlays
+    for (const [id, el] of Object.entries(overlayRefs.current)) {
+      if (!el) continue;
+      if (!activeOverlays.some((o) => o.id === id)) el.pause();
+    }
+  }, [activeOverlays, playhead, playing]);
 
 
 
@@ -999,7 +1037,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   onEnded={onVideoEnded}
                   onLoadedMetadata={onVideoTime}
                   playsInline
-                  muted={tracks.find(t => t.id === 't-video')?.muted ?? false}
+                  muted={tracks.find(t => t.id === 't-video' || t.id === 'vtrack-0')?.muted ?? false}
                 />
               ) : (
                 <div className="editor-preview-empty">
@@ -1007,6 +1045,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   <div className="editor-preview-empty-sub">Соберите ролик в «Быстром ролике» или постройте EDL в Storyboard.</div>
                 </div>
               )}
+              {activeOverlays.map((ov) => (
+                <video
+                  key={ov.id}
+                  ref={(el) => { overlayRefs.current[ov.id] = el; }}
+                  className="editor-preview-video editor-preview-overlay"
+                  src={ov.src}
+                  playsInline
+                  muted
+                />
+              ))}
               {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
