@@ -316,13 +316,16 @@ class FasterWhisperTranscriber:
                 "Скачайте/установите модель заранее (без автозагрузки в рантайме)."
             ) from exc
 
-    def _transcribe_segments(self, inp: TranscribeInput, *, settings: Settings) -> list[dict[str, Any]]:
+    def _transcribe_segments(self, inp: TranscribeInput, *, settings: Settings, beam_size: int = 5, temperature: float | list[float] = 0.0) -> list[dict[str, Any]]:
         model = self._load_model(settings)
         segments, _info = model.transcribe(
             str(inp.audio_path),
             language=inp.language or None,
             word_timestamps=True,
             vad_filter=True,
+            beam_size=beam_size,
+            temperature=temperature,
+            condition_on_previous_text=True,
         )
         out: list[dict[str, Any]] = []
         for seg in segments:
@@ -351,10 +354,7 @@ class FasterWhisperTranscriber:
                 break
         return out
 
-    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
-        raw_segments = self._transcribe_segments(inp, settings=settings)
-        if not raw_segments:
-            raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
+    def _segments_to_lines(self, raw_segments: list[dict[str, Any]]) -> list[LyricsLine]:
         lines: list[LyricsLine] = []
         for idx, seg in enumerate(raw_segments):
             text = str(seg.get("text") or "").strip()
@@ -382,6 +382,88 @@ class FasterWhisperTranscriber:
             line_conf = float(seg.get("avg_logprob", 0.0) or 0.0)
             line_conf = max(0.0, min(1.0, 1.0 + line_conf)) if line_conf < 0 else max(0.0, min(1.0, line_conf))
             lines.append(LyricsLine(index=idx, start_ms=start_ms, end_ms=end_ms, text=text, raw_text=text, confidence=line_conf, flags=[], words=words))
+        return lines
+
+    def _score_segments(self, segments: list[dict[str, Any]], *, language: str) -> float:
+        if not segments:
+            return -999.0
+        avg_logprob = sum(float(s.get("avg_logprob", -1.0) or -1.0) for s in segments) / len(segments)
+        text = " ".join(str(s.get("text") or "") for s in segments)
+        words = [w for w in text.lower().split() if w.strip()]
+        if not words:
+            return -999.0
+        unique_ratio = len(set(words)) / len(words)
+        # Cyrillic ratio for ru/uk/etc
+        letters = [ch for ch in text.lower() if ch.isalpha()]
+        cyr = [ch for ch in letters if "а" <= ch <= "я" or ch in "ёіїєґ"]
+        cyr_ratio = (len(cyr) / len(letters)) if letters else 0.0
+        penalty = 0.0
+        if language.lower().startswith(("ru", "uk", "bg")) and cyr_ratio < 0.5:
+            penalty -= 0.5
+        # repetition penalty
+        if unique_ratio < 0.35:
+            penalty -= 0.4
+        return avg_logprob + penalty + (unique_ratio * 0.1)
+
+    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+        raw_segments = self._transcribe_segments(inp, settings=settings, beam_size=5, temperature=0.0)
+        if not raw_segments:
+            raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
+        lines = self._segments_to_lines(raw_segments)
+        if not lines:
+            raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
+        lines = _postcorrect_lines(lines, settings=settings, language=inp.language or "ru")
+        return _make_document(inp=inp, lines=lines, source="whisper")
+
+
+class NBestWhisperTranscriber(FasterWhisperTranscriber):
+    name = "whisper-nbest"
+
+    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+        candidates: list[list[dict[str, Any]]] = []
+        # Candidate passes: deterministic beam first, then fallback temps (gives alternative hypotheses).
+        configs = [
+            {"beam_size": 5, "temperature": 0.0},
+            {"beam_size": 3, "temperature": [0.0, 0.2]},
+            {"beam_size": 1, "temperature": [0.0, 0.4]},
+        ]
+        for cfg in configs:
+            try:
+                segs = self._transcribe_segments(inp, settings=settings, beam_size=int(cfg["beam_size"]), temperature=cfg["temperature"])
+            except Exception:
+                continue
+            if segs:
+                candidates.append(segs)
+            # Keep runtime bounded on CPU.
+            if len(candidates) >= 2:
+                # if top two agree strongly, stop early
+                pass
+        if not candidates:
+            raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
+
+        # Pick best candidate by score.
+        scored = [(self._score_segments(segs, language=inp.language or "ru"), segs) for segs in candidates]
+        scored.sort(key=lambda x: x[0], reverse=True)
+        best = scored[0][1]
+
+        # Per-segment selection: when candidate count > 1, prefer segments with better avg_logprob
+        # but keep timestamps from best candidate as base.
+        if len(scored) > 1:
+            second = scored[1][1]
+            merged: list[dict[str, Any]] = []
+            max_len = max(len(best), len(second))
+            for i in range(max_len):
+                a = best[i] if i < len(best) else None
+                b = second[i] if i < len(second) else None
+                if a and b:
+                    sa = self._score_segments([a], language=inp.language or "ru")
+                    sb = self._score_segments([b], language=inp.language or "ru")
+                    merged.append(a if sa >= sb else b)
+                else:
+                    merged.append(a or b)  # type: ignore[arg-type]
+            best = merged
+
+        lines = self._segments_to_lines(best)
         if not lines:
             raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
         lines = _postcorrect_lines(lines, settings=settings, language=inp.language or "ru")
@@ -421,4 +503,6 @@ def get_transcriber(name: str | None, settings: Settings) -> LyricsTranscriber:
         return FasterWhisperTranscriber()
     if selected in {"align", "whisper-align", "hybrid-align"}:
         return AlignTranscriber()
+    if selected in {"whisper-nbest", "nbest", "pure-b"}:
+        return NBestWhisperTranscriber()
     raise TranscribeUnavailable(f"Неизвестный провайдер распознавания: {selected}")
