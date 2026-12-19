@@ -58,44 +58,27 @@ class DraftTranscriber:
 
     def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
         duration = max(5.0, float(inp.duration_sec or 30.0))
-        # If user provided text, distribute lines across duration/sections.
+        # If user provided text, distribute lines evenly across duration (deterministic, non-overlapping).
         provided = [ln.strip() for ln in (inp.text or "").replace("\r\n", "\n").split("\n")]
         provided = [ln for ln in provided if ln]
         if provided:
-            sections = list(inp.sections or [])
-            boundaries: list[tuple[float, float]] = []
-            for section in sections:
-                start = float(section.get("start", 0.0) or 0.0)
-                end = float(section.get("end", start + 2.0) or (start + 2.0))
-                start = max(0.0, min(start, duration))
-                end = max(start + 0.5, min(end, duration))
-                if start < duration - 0.1:
-                    boundaries.append((start, end))
-            if not boundaries:
-                step = duration / max(1, len(provided))
-                boundaries = [(i * step, min(duration, (i + 1) * step)) for i in range(len(provided))]
-            # expand/shrink boundaries to match line count
-            if len(boundaries) < len(provided):
-                remaining = max(1, len(provided) - len(boundaries) + 1)
-                step = max(1.0, (duration - (boundaries[-1][0] if boundaries else 0.0)) / remaining)
-                t = boundaries[-1][0] if boundaries else 0.0
-                boundaries = []
-                for _ in provided:
-                    boundaries.append((min(t, duration - 0.5), min(duration, t + step)))
-                    t += step
-            if len(boundaries) > len(provided):
-                # merge extra boundaries into last
-                keep = boundaries[: len(provided) - 1]
-                tail_start = boundaries[len(provided) - 1][0]
-                keep.append((tail_start, duration))
-                boundaries = keep
+            count = min(len(provided), 500)
+            step = duration / max(1, count)
             lines: list[LyricsLine] = []
-            for idx, text in enumerate(provided[:500]):
-                start, end = boundaries[min(idx, len(boundaries) - 1)]
+            for idx, text in enumerate(provided[:count]):
+                start = idx * step
+                end = duration if idx == count - 1 else min(duration, (idx + 1) * step)
+                # keep a small gap to avoid overlap validation issues
+                if idx < count - 1:
+                    end = max(start + 0.2, end - 0.05)
                 start_ms = _seconds_to_ms(start)
                 end_ms = _seconds_to_ms(max(start + 0.2, end))
+                if lines and start_ms < lines[-1].end_ms:
+                    start_ms = lines[-1].end_ms
+                if end_ms <= start_ms:
+                    end_ms = start_ms + 200
                 lines.append(LyricsLine(index=idx, start_ms=start_ms, end_ms=end_ms, text=text, raw_text=text, confidence=0.4, flags=["draft", "from_text"], words=[LyricsWord(index=0, start_ms=start_ms, end_ms=end_ms, text=text, confidence=0.4)]))
-            return _make_document(inp=inp, lines=lines, source="imported", raw_text="\n".join(provided))
+            return _make_document(inp=inp, lines=lines, source="imported", raw_text="\n".join(provided[:count]))
 
         sections = list(inp.sections or [])
         if not sections:
