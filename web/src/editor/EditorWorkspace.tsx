@@ -12,6 +12,7 @@ import { useRenderQueue } from "./useRenderQueue";
 import { errorText, type StylePreset, type SubtitleStyle } from "./editorApi";
 import { getEditorDataSource, type EditorDataSource } from "./adapter/editorDataSource";
 import { LrcStudio } from "./LrcStudio";
+import { Waveform } from "./Waveform";
 import "./editor.css";
 
 export type EditorWorkspaceProps = {
@@ -221,6 +222,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
+  const volDragRef = useRef<{ itemId: string; startY: number; orig: number } | null>(null);
 
   const renderQueue = useRenderQueue({ projectId, dataSource: ds, trackId, onManifest, onChanged });
   const refresh = useCallback(() => setRefreshKey((v) => v + 1), []);
@@ -367,17 +369,18 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       out.push({ id, kind: "subtitle", trackId: itemTrackMap[id] ?? "strack-0", start: ev.start, end: ev.end, label: ev.text || "(пусто)", subtitleIndex: i });
     }
     if (audioUrl) {
-      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "atrack-main", start: 0, end: duration, label: manifest.track?.title || "Аудио" });
+      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "atrack-main", start: 0, end: duration, label: manifest.track?.title || "Аудио", assetId: bundle?.edl?.audio?.asset_id, payload: { src: audioUrl, volume: (bundle?.edl?.audio as any)?.volume ?? 1, fadeIn: bundle?.edl?.audio?.fade_in ?? 0, fadeOut: bundle?.edl?.audio?.fade_out ?? 0 } });
     }
     const extraAudio = bundle?.edl?.audio_tracks ?? [];
     for (let i = 0; i < extraAudio.length; i++) {
-      const at = extraAudio[i];
+      const at = extraAudio[i] as any;
       const tStart = at.timeline_start ?? 0;
       const tEnd = at.timeline_end ?? Math.max(tStart, (at.out - at.in) + tStart);
-      out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}` });
+      const src = at.asset_id ? `/api/assets/${at.asset_id}/stream` : "";
+      out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}`, assetId: at.asset_id, payload: { src, volume: at.volume ?? 1, fadeIn: at.fade_in ?? 0, fadeOut: at.fade_out ?? 0 } });
     }
     return out;
-  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks]);
+  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks, bundle?.edl?.audio]);
 
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
 
@@ -861,6 +864,59 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     }
   };
 
+  const getAudioVolume = (item: TimelineItem): number => {
+    if (item.id === "a-main") return Number((bundleRef.current?.edl?.audio as any)?.volume ?? 1);
+    if (item.id.startsWith("a-extra-")) {
+      const idx = parseInt(item.id.replace("a-extra-", ""), 10);
+      return Number((bundleRef.current?.edl?.audio_tracks ?? [])[idx]?.volume ?? 1);
+    }
+    return 1;
+  };
+
+  const setAudioVolumeLocal = (item: TimelineItem, volume: number) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      if (item.id === "a-main") {
+        const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, volume } as any } };
+        bundleRef.current = next; return next;
+      }
+      if (item.id.startsWith("a-extra-")) {
+        const idx = parseInt(item.id.replace("a-extra-", ""), 10);
+        const arr = [...(prev.edl.audio_tracks ?? [])];
+        if (!arr[idx]) return prev;
+        arr[idx] = { ...arr[idx], volume } as any;
+        const next = { ...prev, edl: { ...prev.edl, audio_tracks: arr } };
+        bundleRef.current = next; return next;
+      }
+      return prev;
+    });
+  };
+
+  const onVolumePointerDown = (e: React.PointerEvent, item: TimelineItem) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedItemId(item.id);
+    volDragRef.current = { itemId: item.id, startY: e.clientY, orig: getAudioVolume(item) };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onVolumePointerMove = (e: React.PointerEvent) => {
+    const drag = volDragRef.current;
+    if (!drag) return;
+    const dy = drag.startY - e.clientY; // up = louder
+    const next = clamp(drag.orig + dy / 80, 0, 4);
+    const item = items.find((it) => it.id === drag.itemId);
+    if (item) setAudioVolumeLocal(item, next);
+  };
+  const onVolumePointerUp = async (e: React.PointerEvent) => {
+    const drag = volDragRef.current;
+    if (!drag) return;
+    volDragRef.current = null;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (trackId && bundleRef.current?.edl) {
+      try { await ds.saveEdl(trackId, bundleRef.current.edl); onChanged?.(); } catch { /* keep local */ }
+    }
+  };
+
   const deleteSelectedItem = async () => {
     if (!selectedItem) return;
     if (selectedItem.kind === "video" && bundle?.edl && trackId) {
@@ -1186,30 +1242,76 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           }} />
                       </label>
                     )}
-                    {selectedItem.kind === "audio" && selectedItem.id.startsWith("a-extra-") && (
+                    {selectedItem.kind === "audio" && (
                       <label className="editor-prop-row"><span>Громкость</span>
                         <input type="number" step="0.05" min={0} max={4}
-                          value={Number((bundle?.edl.audio_tracks ?? [])[parseInt(selectedItem.id.replace('a-extra-',''),10)]?.volume ?? 1).toFixed(2)}
+                          value={getAudioVolume(selectedItem).toFixed(2)}
                           onChange={(e) => {
                             const v = clamp(Number(e.target.value || 0), 0, 4);
-                            const idx = parseInt(selectedItem.id.replace('a-extra-',''),10);
-                            setBundle((prev) => {
-                              if (!prev) return prev;
-                              const arr = [...(prev.edl.audio_tracks ?? [])];
-                              if (!arr[idx]) return prev;
-                              arr[idx] = { ...arr[idx], volume: v } as any;
-                              const next = { ...prev, edl: { ...prev.edl, audio_tracks: arr } };
-                              bundleRef.current = next; return next;
-                            });
+                            setAudioVolumeLocal(selectedItem, v);
                           }} />
                       </label>
                     )}
-                    {selectedItem.kind === "audio" && selectedItem.id.startsWith("a-extra-") && (
+                    {selectedItem.kind === "audio" && (
+                      <>
+                        <label className="editor-prop-row"><span>Fade in (с)</span>
+                          <input type="number" step="0.05" min={0} max={30}
+                            value={Number((selectedItem.id === 'a-main' ? bundle?.edl?.audio?.fade_in : (bundle?.edl?.audio_tracks ?? [])[parseInt(selectedItem.id.replace('a-extra-',''),10)]?.fade_in) ?? 0).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 30);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                if (selectedItem.id === 'a-main') { const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, fade_in: v } } }; bundleRef.current = next; return next; }
+                                if (selectedItem.id.startsWith('a-extra-')) { const idx = parseInt(selectedItem.id.replace('a-extra-',''),10); const arr=[...(prev.edl.audio_tracks ?? [])]; if(!arr[idx]) return prev; arr[idx] = { ...arr[idx], fade_in: v }; const next = { ...prev, edl: { ...prev.edl, audio_tracks: arr } }; bundleRef.current = next; return next; }
+                                return prev;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Fade out (с)</span>
+                          <input type="number" step="0.05" min={0} max={30}
+                            value={Number((selectedItem.id === 'a-main' ? bundle?.edl?.audio?.fade_out : (bundle?.edl?.audio_tracks ?? [])[parseInt(selectedItem.id.replace('a-extra-',''),10)]?.fade_out) ?? 0).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 30);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                if (selectedItem.id === 'a-main') { const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, fade_out: v } } }; bundleRef.current = next; return next; }
+                                if (selectedItem.id.startsWith('a-extra-')) { const idx = parseInt(selectedItem.id.replace('a-extra-',''),10); const arr=[...(prev.edl.audio_tracks ?? [])]; if(!arr[idx]) return prev; arr[idx] = { ...arr[idx], fade_out: v }; const next = { ...prev, edl: { ...prev.edl, audio_tracks: arr } }; bundleRef.current = next; return next; }
+                                return prev;
+                              });
+                            }} />
+                        </label>
+                      </>
+                    )}
+                    {selectedItem.kind === "audio" && (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                         if (!trackId || !bundleRef.current?.edl) return;
-                        try { await ds.saveEdl(trackId, bundleRef.current.edl); setDropNotice("Аудио-дорожка сохранена."); onChanged?.(); }
+                        try { await ds.saveEdl(trackId, bundleRef.current.edl); setDropNotice("Аудио-настройки сохранены."); onChanged?.(); }
                         catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
                       }}>Сохранить аудио</button>
+                    )}
+                    {selectedItem.kind === "video" && selectedItem.assetId && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        if (!trackId || !bundleRef.current?.edl) return;
+                        const ti = selectedItem.videoTrackIndex ?? 0;
+                        const si = selectedItem.videoSegmentIndex ?? -1;
+                        const seg = bundleRef.current.edl.video_tracks?.[ti]?.segments?.[si];
+                        if (!seg) { setDropNotice("Сегмент не найден."); return; }
+                        const at = {
+                          asset_id: selectedItem.assetId,
+                          in: seg.in ?? 0,
+                          out: seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (selectedItem.end - selectedItem.start)),
+                          timeline_start: selectedItem.start,
+                          timeline_end: selectedItem.end,
+                          fade_in: 0,
+                          fade_out: 0,
+                          loudness_lufs: -14,
+                          volume: 1,
+                        } as any;
+                        const next = { ...bundleRef.current, edl: { ...bundleRef.current.edl, audio_tracks: [...(bundleRef.current.edl.audio_tracks ?? []), at] } };
+                        setBundle(next); bundleRef.current = next;
+                        try { await ds.saveEdl(trackId, next.edl); setDropNotice("Аудио из видео добавлено как отдельная аудио-дорожка (можно настроить громкость/fade)." ); onChanged?.(); refresh(); }
+                        catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                      }}>Отделить аудио</button>
                     )}
                     {selectedItem.kind === "video" && (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
@@ -1337,6 +1439,37 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
                           {it.kind === "video" && seg && <VideoFilmstrip src={src} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
                           {it.kind === "video" && !seg && <span className="editor-clip-filmstrip" aria-hidden="true" />}
+                          {it.kind === "video" && src && (
+                            <div className="editor-clip-video-wave" title="Аудио видео (можно отделить в инспекторе)">
+                              <Waveform src={src} height={14} volume={1} fadeInSec={0} fadeOutSec={0} durationSec={Math.max(0.1, (seg?.out ?? it.end) - (seg?.in ?? it.start))} />
+                            </div>
+                          )}
+                          {it.kind === "audio" && (() => {
+                            const vol = getAudioVolume(it);
+                            const fadeIn = it.id === 'a-main'
+                              ? Number((bundle?.edl?.audio as any)?.fade_in ?? 0)
+                              : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(it.id.replace('a-extra-',''),10)]?.fade_in ?? (it.payload as any)?.fadeIn ?? 0);
+                            const fadeOut = it.id === 'a-main'
+                              ? Number((bundle?.edl?.audio as any)?.fade_out ?? 0)
+                              : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(it.id.replace('a-extra-',''),10)]?.fade_out ?? (it.payload as any)?.fadeOut ?? 0);
+                            const volY = Math.max(2, 28 - (Math.min(1.2, vol) / 1.2) * 24);
+                            return (
+                              <>
+                                <div className="editor-clip-waveform">
+                                  <Waveform src={String((it.payload as any)?.src || "")} height={28} volume={vol} fadeInSec={fadeIn} fadeOutSec={fadeOut} durationSec={Math.max(0.1, it.end - it.start)} />
+                                </div>
+                                <div className="editor-audio-volume-line" style={{ bottom: `${2 + (28 - volY)}px` }} />
+                                <div
+                                  className="editor-audio-volume-handle"
+                                  style={{ bottom: `${2 + (28 - volY) - 5}px` }}
+                                  title={`Громкость: ${vol.toFixed(2)} (потяните вверх/вниз)`}
+                                  onPointerDown={(e) => onVolumePointerDown(e, it)}
+                                  onPointerMove={onVolumePointerMove}
+                                  onPointerUp={(e) => void onVolumePointerUp(e)}
+                                />
+                              </>
+                            );
+                          })()}
                           <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-r"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                         </div>
                       );
