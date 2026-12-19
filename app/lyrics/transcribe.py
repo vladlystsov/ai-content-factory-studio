@@ -206,10 +206,16 @@ class FasterWhisperTranscriber:
                     we = ws
                 ws = max(start_ms, min(ws, end_ms))
                 we = max(ws, min(we, end_ms))
-                words.append(LyricsWord(index=widx, start_ms=ws, end_ms=we, text=wtext, confidence=float(getattr(w, "probability", 0.0) or 0.0)))
+                wconf = float(getattr(w, "probability", 0.0) or 0.0)
+                wconf = max(0.0, min(1.0, wconf))
+                words.append(LyricsWord(index=widx, start_ms=ws, end_ms=we, text=wtext, confidence=wconf))
             if not words:
-                words = [LyricsWord(index=0, start_ms=start_ms, end_ms=end_ms, text=text, confidence=float(getattr(seg, "avg_logprob", 0.0) or 0.0))]
-            lines.append(LyricsLine(index=idx, start_ms=start_ms, end_ms=end_ms, text=text, raw_text=text, confidence=float(getattr(seg, "avg_logprob", 0.0) or 0.0), flags=[], words=words))
+                seg_conf = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+                seg_conf = max(0.0, min(1.0, 1.0 + seg_conf)) if seg_conf < 0 else max(0.0, min(1.0, seg_conf))
+                words = [LyricsWord(index=0, start_ms=start_ms, end_ms=end_ms, text=text, confidence=seg_conf)]
+            line_conf = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+            line_conf = max(0.0, min(1.0, 1.0 + line_conf)) if line_conf < 0 else max(0.0, min(1.0, line_conf))
+            lines.append(LyricsLine(index=idx, start_ms=start_ms, end_ms=end_ms, text=text, raw_text=text, confidence=line_conf, flags=[], words=words))
             if len(lines) >= 500:
                 break
         if not lines:
