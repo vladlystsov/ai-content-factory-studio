@@ -1,11 +1,13 @@
 ﻿from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from app.config import Settings
 from app.contracts import LyricsDocument, LyricsLine, LyricsWord
+from app.llm.client import generate_json, parse_json_object
 
 
 class TranscribeUnavailable(RuntimeError):
@@ -40,17 +42,143 @@ def _make_document(
     raw_text: str | None = None,
 ) -> LyricsDocument:
     text = raw_text if raw_text is not None else "\n".join(line.text for line in lines)
+    src = source if source in {"whisper", "aligned", "manual", "imported"} else "manual"
     return LyricsDocument(
         schema_version=1,
         document_id=f"lyrics-{inp.track_id}",
         track_id=inp.track_id,
         language=inp.language or "ru",
-        source="imported" if source == "imported" else "manual",
+        source=src,
         version=1,
         raw_text=text,
         normalized_text=text,
         lines=lines,
     )
+
+
+def _postcorrect_lines(lines: list[LyricsLine], *, settings: Settings, language: str) -> list[LyricsLine]:
+    # B-lite: ask LLM to correct obvious ASR errors without changing timings/count.
+    if not lines:
+        return lines
+    provider = (settings.llm_provider or "none").strip().lower()
+    if provider in {"", "none", "off", "disabled"}:
+        return lines
+    payload = {
+        "language": language,
+        "lines": [{"index": line.index, "text": line.text} for line in lines[:120]],
+        "instructions": [
+            "Fix obvious speech-recognition spelling/grammar mistakes.",
+            "Keep the same number of lines and same indexes.",
+            "Do not add explanations, timestamps, or new lines.",
+            "Preserve meaning; if unsure keep original word.",
+        ],
+    }
+    try:
+        result = generate_json(
+            settings=settings,
+            system=(
+                "You correct song lyric transcription text. "
+                'Return ONLY JSON object: {"lines":[{"index":0,"text":"..."}]}. '
+                "Keep line count identical. No markdown."
+            ),
+            user=json.dumps(payload, ensure_ascii=False),
+        )
+        data = parse_json_object(result.text)
+        items = data.get("lines")
+        if not isinstance(items, list):
+            return lines
+        by_index: dict[int, str] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            idx = item.get("index")
+            txt = item.get("text")
+            if isinstance(idx, int) and isinstance(txt, str) and txt.strip():
+                by_index[idx] = txt.strip()
+        if len(by_index) != min(len(lines), 120):
+            return lines
+        out: list[LyricsLine] = []
+        for line in lines:
+            txt = by_index.get(line.index)
+            if not txt:
+                out.append(line)
+                continue
+            out.append(
+                line.model_copy(
+                    update={
+                        "text": txt,
+                        "raw_text": line.raw_text or line.text,
+                        "flags": [*line.flags, "llm_corrected"],
+                    }
+                )
+            )
+        return out
+    except Exception:
+        return lines
+
+
+def _align_text_to_segments(provided_lines: list[str], segments: list[dict[str, Any]], duration_sec: float) -> list[LyricsLine]:
+    # Map known lyric lines onto ASR segment timestamps (hybrid C alignment).
+    duration_ms = _seconds_to_ms(duration_sec)
+    # Build timed anchors from segments
+    anchors: list[tuple[int, int]] = []
+    for seg in segments:
+        start_ms = _seconds_to_ms(float(seg.get("start", 0.0) or 0.0))
+        end_ms = _seconds_to_ms(float(seg.get("end", start_ms / 1000.0) or (start_ms / 1000.0)))
+        if end_ms <= start_ms:
+            end_ms = start_ms + 300
+        start_ms = max(0, min(start_ms, duration_ms))
+        end_ms = max(start_ms + 200, min(end_ms, duration_ms))
+        anchors.append((start_ms, end_ms))
+    if not anchors:
+        # fallback even distribution
+        count = len(provided_lines)
+        step = max(1, duration_ms // max(1, count))
+        anchors = [(i * step, min(duration_ms, (i + 1) * step)) for i in range(count)]
+
+    # If one anchor covers whole track poorly, keep it but distribute inside.
+    # Proportional mapping by cumulative text weight.
+    weights = [max(1, len(line.split())) for line in provided_lines]
+    total_w = sum(weights) or len(provided_lines)
+
+    # Build a timeline of anchor ranges
+    anchor_start = anchors[0][0]
+    anchor_end = anchors[-1][1]
+    if anchor_end <= anchor_start:
+        anchor_end = duration_ms
+    span = max(1, anchor_end - anchor_start)
+
+    lines: list[LyricsLine] = []
+    cursor = 0
+    last_end = 0
+    for idx, text in enumerate(provided_lines):
+        w = weights[idx]
+        start = anchor_start + int(span * (cursor / total_w))
+        cursor += w
+        end = anchor_start + int(span * (cursor / total_w))
+        if idx == len(provided_lines) - 1:
+            end = anchor_end
+        if start < last_end:
+            start = last_end
+        if end <= start:
+            end = start + 250
+        if end > duration_ms:
+            end = duration_ms
+        if end <= start:
+            start = max(0, end - 250)
+        line = LyricsLine(
+            index=idx,
+            start_ms=start,
+            end_ms=end,
+            text=text,
+            raw_text=text,
+            confidence=0.6,
+            flags=["aligned"],
+            words=[LyricsWord(index=0, start_ms=start, end_ms=end, text=text, confidence=0.6)],
+        )
+        lines.append(line)
+        last_end = end
+    return lines
 
 
 class DraftTranscriber:
@@ -137,7 +265,7 @@ class DraftTranscriber:
 class FasterWhisperTranscriber:
     name = "faster-whisper"
 
-    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+    def _load_model(self, settings: Settings):
         try:
             import av  # type: ignore
             from faster_whisper import WhisperModel  # type: ignore
@@ -150,6 +278,7 @@ class FasterWhisperTranscriber:
         # but some PyAV builds do not accept this kwarg.
         try:
             _orig_av_open = av.open
+
             def _safe_av_open(*args, **kwargs):
                 try:
                     return _orig_av_open(*args, **kwargs)
@@ -158,6 +287,7 @@ class FasterWhisperTranscriber:
                         kwargs.pop("metadata_errors", None)
                         return _orig_av_open(*args, **kwargs)
                     raise
+
             av.open = _safe_av_open  # type: ignore[assignment]
         except Exception:
             pass
@@ -174,55 +304,111 @@ class FasterWhisperTranscriber:
 
         # If a local directory is provided, use it directly.
         if model_path.exists():
-            model = WhisperModel(str(model_path), device=device, compute_type=compute_type, local_files_only=True)
-        else:
-            # Treat as model name and use local cache only (no download during job).
-            download_root = str((settings.workspace_root / "models" / "faster-whisper").resolve())
-            try:
-                model = WhisperModel(model_ref, device=device, compute_type=compute_type, download_root=download_root, local_files_only=True)
-            except Exception as exc:
-                raise TranscribeUnavailable(
-                    f"Локальная модель Whisper '{model_ref}' не найдена в {download_root}. " 
-                    "Скачайте/установите модель заранее (без автозагрузки в рантайме)."
-                ) from exc
-        segments, _info = model.transcribe(str(inp.audio_path), language=inp.language or None, word_timestamps=True)
-        lines: list[LyricsLine] = []
-        for idx, seg in enumerate(segments):
+            return WhisperModel(str(model_path), device=device, compute_type=compute_type, local_files_only=True)
+
+        # Treat as model name and use local cache only (no download during job).
+        download_root = str((settings.workspace_root / "models" / "faster-whisper").resolve())
+        try:
+            return WhisperModel(model_ref, device=device, compute_type=compute_type, download_root=download_root, local_files_only=True)
+        except Exception as exc:
+            raise TranscribeUnavailable(
+                f"Локальная модель Whisper '{model_ref}' не найдена в {download_root}. "
+                "Скачайте/установите модель заранее (без автозагрузки в рантайме)."
+            ) from exc
+
+    def _transcribe_segments(self, inp: TranscribeInput, *, settings: Settings) -> list[dict[str, Any]]:
+        model = self._load_model(settings)
+        segments, _info = model.transcribe(
+            str(inp.audio_path),
+            language=inp.language or None,
+            word_timestamps=True,
+            vad_filter=True,
+        )
+        out: list[dict[str, Any]] = []
+        for seg in segments:
             text = (getattr(seg, "text", "") or "").strip()
             if not text:
                 continue
-            start_ms = _seconds_to_ms(float(getattr(seg, "start", 0.0) or 0.0))
-            end_ms = _seconds_to_ms(float(getattr(seg, "end", start_ms / 1000.0) or (start_ms / 1000.0)))
+            out.append(
+                {
+                    "start": float(getattr(seg, "start", 0.0) or 0.0),
+                    "end": float(getattr(seg, "end", 0.0) or 0.0),
+                    "text": text,
+                    "avg_logprob": float(getattr(seg, "avg_logprob", 0.0) or 0.0),
+                    "words": [
+                        {
+                            "start": float(getattr(w, "start", 0.0) or 0.0),
+                            "end": float(getattr(w, "end", 0.0) or 0.0),
+                            "text": (getattr(w, "word", "") or "").strip(),
+                            "probability": float(getattr(w, "probability", 0.0) or 0.0),
+                        }
+                        for w in (getattr(seg, "words", None) or [])
+                        if (getattr(w, "word", "") or "").strip()
+                    ],
+                }
+            )
+            if len(out) >= 500:
+                break
+        return out
+
+    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+        raw_segments = self._transcribe_segments(inp, settings=settings)
+        if not raw_segments:
+            raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
+        lines: list[LyricsLine] = []
+        for idx, seg in enumerate(raw_segments):
+            text = str(seg.get("text") or "").strip()
+            start_ms = _seconds_to_ms(float(seg.get("start", 0.0) or 0.0))
+            end_ms = _seconds_to_ms(float(seg.get("end", start_ms / 1000.0) or (start_ms / 1000.0)))
             if end_ms < start_ms:
                 end_ms = start_ms
             words: list[LyricsWord] = []
-            for widx, w in enumerate(getattr(seg, "words", None) or []):
-                wtext = (getattr(w, "word", "") or "").strip()
+            for widx, w in enumerate(seg.get("words") or []):
+                wtext = str(w.get("text") or "").strip()
                 if not wtext:
                     continue
-                ws = _seconds_to_ms(float(getattr(w, "start", start_ms / 1000.0) or (start_ms / 1000.0)))
-                we = _seconds_to_ms(float(getattr(w, "end", ws / 1000.0) or (ws / 1000.0)))
+                ws = _seconds_to_ms(float(w.get("start", start_ms / 1000.0) or (start_ms / 1000.0)))
+                we = _seconds_to_ms(float(w.get("end", ws / 1000.0) or (ws / 1000.0)))
                 if we < ws:
                     we = ws
                 ws = max(start_ms, min(ws, end_ms))
                 we = max(ws, min(we, end_ms))
-                wconf = float(getattr(w, "probability", 0.0) or 0.0)
-                wconf = max(0.0, min(1.0, wconf))
+                wconf = max(0.0, min(1.0, float(w.get("probability", 0.0) or 0.0)))
                 words.append(LyricsWord(index=widx, start_ms=ws, end_ms=we, text=wtext, confidence=wconf))
             if not words:
-                seg_conf = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+                seg_conf = float(seg.get("avg_logprob", 0.0) or 0.0)
                 seg_conf = max(0.0, min(1.0, 1.0 + seg_conf)) if seg_conf < 0 else max(0.0, min(1.0, seg_conf))
                 words = [LyricsWord(index=0, start_ms=start_ms, end_ms=end_ms, text=text, confidence=seg_conf)]
-            line_conf = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+            line_conf = float(seg.get("avg_logprob", 0.0) or 0.0)
             line_conf = max(0.0, min(1.0, 1.0 + line_conf)) if line_conf < 0 else max(0.0, min(1.0, line_conf))
             lines.append(LyricsLine(index=idx, start_ms=start_ms, end_ms=end_ms, text=text, raw_text=text, confidence=line_conf, flags=[], words=words))
-            if len(lines) >= 500:
-                break
         if not lines:
             raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
-        doc = _make_document(inp=inp, lines=lines, source="whisper")
-        # preserve source in payload by rebuilding with source='whisper' (LyricsDocument validates literal)
-        return doc.model_copy(update={"source": "whisper"})
+        lines = _postcorrect_lines(lines, settings=settings, language=inp.language or "ru")
+        return _make_document(inp=inp, lines=lines, source="whisper")
+
+
+class AlignTranscriber(FasterWhisperTranscriber):
+    name = "align"
+
+    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+        provided = [ln.strip() for ln in (inp.text or "").replace("\r\n", "\n").split("\n")]
+        provided = [ln for ln in provided if ln]
+        if not provided:
+            # No known text -> plain ASR fallback
+            return super().transcribe(inp, settings=settings)
+
+        try:
+            segments = self._transcribe_segments(inp, settings=settings)
+        except TranscribeUnavailable:
+            # No whisper model available: fallback to deterministic section distribution.
+            segments = []
+        if not segments:
+            return DraftTranscriber().transcribe(inp, settings=settings).model_copy(update={"source": "aligned"})
+
+        lines = _align_text_to_segments(provided, segments, inp.duration_sec)
+        lines = _postcorrect_lines(lines, settings=settings, language=inp.language or "ru")
+        return _make_document(inp=inp, lines=lines, source="aligned", raw_text="\n".join(provided))
 
 
 def get_transcriber(name: str | None, settings: Settings) -> LyricsTranscriber:
@@ -233,4 +419,6 @@ def get_transcriber(name: str | None, settings: Settings) -> LyricsTranscriber:
         return DraftTranscriber()
     if selected in {"faster-whisper", "faster_whisper", "whisper"}:
         return FasterWhisperTranscriber()
+    if selected in {"align", "whisper-align", "hybrid-align"}:
+        return AlignTranscriber()
     raise TranscribeUnavailable(f"Неизвестный провайдер распознавания: {selected}")
