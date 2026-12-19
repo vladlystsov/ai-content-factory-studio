@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ApiError, listTracks, type JobInfo, type ProjectManifest } from "../api";
 import { getEditorDataSource, type EdlSaveResult } from "./adapter/editorDataSource";
 import {
@@ -77,6 +77,59 @@ export function EditorWorkspace({
   const [proxyBusy, setProxyBusy] = useState(false);
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
+
+  const handleTimelineDrop = async (lane: "video" | "audio" | "subs", e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const raw = e.dataTransfer.getData("application/x-acf-asset");
+    const subRaw = e.dataTransfer.getData("application/x-acf-sub");
+    if (subRaw && lane === "subs") {
+      try {
+        const payload = JSON.parse(subRaw) as { index: number; start: number; end: number };
+        const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const newStart = ratio * duration;
+        const len = Math.max(0.2, payload.end - payload.start);
+        const newEnd = Math.min(duration, newStart + len);
+        const nextStart = Math.max(0, newEnd - len);
+        setDropNotice(`Субтитр #${payload.index + 1} перемещён на ${nextStart.toFixed(2)}с (локально в превью). Для сохранения отредактируйте в Lyrics.`);
+        setPreview((prev) => {
+          if (!prev) return prev;
+          const events = [...(prev.subtitle_events ?? [])];
+          const item = events[payload.index];
+          if (!item) return prev;
+          events[payload.index] = { ...item, start: nextStart, end: nextStart + len };
+          return { ...prev, subtitle_events: events };
+        });
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось переместить субтитр");
+      }
+      return;
+    }
+    if (!raw) return;
+    try {
+      const payload = JSON.parse(raw) as { kind?: string; assetId?: string; name?: string };
+      if (lane === "video" && payload.kind === "video" && payload.assetId) {
+        if (!trackId) {
+          setDropNotice("Сначала выберите/создайте трек.");
+          return;
+        }
+        setDropNotice(`Добавляем клип «${payload.name ?? payload.assetId}» в монтаж...`);
+        await dataSource.patchFootage(projectId, payload.assetId, { excluded: false, favorite: true });
+        await dataSource.planFootage(trackId, { variant: 1, keep_locked: true, allow_fallback_background: false });
+        setDropNotice("Клип добавлен и план обновлён.");
+        setRefreshKey((v) => v + 1);
+        onChanged?.();
+      } else if (lane === "audio") {
+        setDropNotice("Аудио-дорожка привязана к активному треку проекта.");
+      } else {
+        setDropNotice("Перетащите видео-клип из медиа-бина на дорожку video.");
+      }
+    } catch (err) {
+      setDropNotice(err instanceof Error ? err.message : "Не удалось обработать перетаскивание");
+    }
+  };
 
   const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
   const [playhead, setPlayhead] = useState(0);
@@ -540,6 +593,7 @@ export function EditorWorkspace({
               : "LRC Studio · EDL · субтитры"}
           </span>
         </div>
+        {dropNotice && <div className="editor-lrc-notice editor-spaced">{dropNotice}</div>}
         <div className="editor-ruler" aria-hidden="true">
           {Array.from({ length: 13 }, (_, index) => (
             <span key={index}>{formatClock((index * duration) / 12)}</span>
@@ -548,7 +602,7 @@ export function EditorWorkspace({
         <div className="editor-lanes">
           <div className="editor-lane">
             <span className="editor-lane-label">audio</span>
-            <div className="editor-lane-track editor-lane-audio">
+            <div className="editor-lane-track editor-lane-audio" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void handleTimelineDrop("audio", e)}>
               {audioUrl ? (
                 <span>Аудио-дорожка · {duration.toFixed(1)} с</span>
               ) : (
@@ -575,7 +629,7 @@ export function EditorWorkspace({
           </div>
           <div className="editor-lane">
             <span className="editor-lane-label">subs</span>
-            <div className="editor-lane-track editor-lane-subs">
+            <div className="editor-lane-track editor-lane-subs" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void handleTimelineDrop("subs", e)}>
               {events.length === 0 ? (
                 <span>Субтитры и хук</span>
               ) : (
@@ -583,11 +637,19 @@ export function EditorWorkspace({
                   <span
                     key={`${event.start}-${index}`}
                     className="editor-timeline-clip editor-timeline-clip-sub"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        "application/x-acf-sub",
+                        JSON.stringify({ index, start: event.start, end: event.end }),
+                      );
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
                     style={{
                       left: `${(event.start / duration) * 100}%`,
                       width: `${Math.max(1, ((event.end - event.start) / duration) * 100)}%`,
                     }}
-                    title={`${event.start.toFixed(2)}–${event.end.toFixed(2)} с: ${event.text}`}
+                    title={`${event.start.toFixed(2)}–${event.end.toFixed(2)} с: ${event.text} (перетащите для сдвига)`}
                   />
                 ))
               )}
@@ -595,7 +657,7 @@ export function EditorWorkspace({
           </div>
           <div className="editor-lane">
             <span className="editor-lane-label">video</span>
-            <div className="editor-lane-track editor-lane-video">
+            <div className="editor-lane-track editor-lane-video" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }} onDrop={(e) => void handleTimelineDrop("video", e)}>
               {segments.length === 0 ? (
                 <span>Видео-сегменты EDL</span>
               ) : (

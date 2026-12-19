@@ -39,6 +39,8 @@ export type FootagePlanRequest = {
   variant?: number;
   seed?: number | null;
   keep_locked?: boolean;
+  duration_limit_sec?: number | null;
+  allow_fallback_background?: boolean;
 };
 
 export type AudioTrack = {
