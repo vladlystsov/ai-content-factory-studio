@@ -105,6 +105,7 @@ def make_plan_footage_handler(
 
         ctx.check_cancelled()
         raw_limit = payload.get("duration_limit_sec")
+        raw_start = payload.get("start_sec")
         return footage.run_plan(
             user=user,
             workspace=workspace,
@@ -115,6 +116,8 @@ def make_plan_footage_handler(
             keep_locked=bool(payload.get("keep_locked", True)),
             regenerate=bool(payload.get("regenerate", False)),
             duration_limit_sec=float(raw_limit) if raw_limit is not None else None,
+            start_sec=float(raw_start) if raw_start is not None else None,
+            start_mode=str(payload.get("start_mode") or "start"),
             allow_fallback_background=bool(payload.get("allow_fallback_background", False)),
             progress=progress,
         )

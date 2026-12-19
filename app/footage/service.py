@@ -351,6 +351,8 @@ class FootageService:
                 "keep_locked": request.keep_locked,
                 "regenerate": regenerate,
                 "duration_limit_sec": request.duration_limit_sec,
+                "start_sec": request.start_sec,
+                "start_mode": request.start_mode,
                 "allow_fallback_background": request.allow_fallback_background,
             },
         )
@@ -379,6 +381,8 @@ class FootageService:
         keep_locked: bool = True,
         regenerate: bool = False,
         duration_limit_sec: float | None = None,
+        start_sec: float | None = None,
+        start_mode: str = "start",
         allow_fallback_background: bool = False,
         progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
@@ -439,9 +443,35 @@ class FootageService:
         audio_asset = self.db.get(Asset, track.asset_id)
         if audio_asset is None:
             raise FootageValidationError("Аудио-ассет трека не найден")
-        duration_sec = float(track.duration_sec or audio_asset.duration_sec or 0.0)
+        full_duration = float(track.duration_sec or audio_asset.duration_sec or 0.0)
+        duration_sec = full_duration
+        fragment_start_sec = 0.0
+        if start_sec is not None:
+            fragment_start_sec = max(0.0, min(float(start_sec), max(0.0, full_duration - 1.0)))
+        elif start_mode in {"chorus", "auto"}:
+            try:
+                analysis, _path, _version, _warning = self.tracks.analysis_bundle(
+                    user=user, project=project, track=track
+                )
+            except Exception:
+                analysis = None
+            if analysis and analysis.sections:
+                preferred = {"chorus", "hook", "drop", "refrain"}
+                picked = None
+                for section in analysis.sections:
+                    label = str(getattr(section, "label", "") or "").lower()
+                    if any(name in label for name in preferred):
+                        picked = section
+                        break
+                if picked is None and start_mode == "auto" and len(analysis.sections) > 1:
+                    picked = analysis.sections[min(1, len(analysis.sections) - 1)]
+                if picked is not None:
+                    fragment_start_sec = max(0.0, float(getattr(picked, "start", 0.0) or 0.0))
         if duration_limit_sec is not None:
-            duration_sec = min(duration_sec, max(5.0, float(duration_limit_sec)))
+            duration_sec = min(max(5.0, float(duration_limit_sec)), max(1.0, full_duration - fragment_start_sec))
+        else:
+            duration_sec = max(1.0, full_duration - fragment_start_sec)
+        fragment_start_sec = max(0.0, min(fragment_start_sec, max(0.0, full_duration - duration_sec)))
         fps = int(manifest.settings.fps)
         resolution = manifest.settings.resolution
         if progress is not None:
@@ -463,6 +493,7 @@ class FootageService:
                 variant=variant,
                 seed=seed,
                 keep_locked=keep_locked,
+                fragment_start_sec=fragment_start_sec,
             )
         )
         if progress is not None:

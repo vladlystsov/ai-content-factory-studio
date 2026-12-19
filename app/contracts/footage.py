@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from app.contracts.base import ACFModel
@@ -53,6 +55,8 @@ class FootagePlanRequest(ACFModel):
     seed: int | None = None
     keep_locked: bool = True
     duration_limit_sec: float | None = Field(default=None, ge=5.0, le=600.0)
+    start_sec: float | None = Field(default=None, ge=0.0)
+    start_mode: Literal["start", "chorus", "auto"] = "start"
     allow_fallback_background: bool = False
 
 

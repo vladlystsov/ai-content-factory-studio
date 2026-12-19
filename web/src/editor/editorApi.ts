@@ -40,6 +40,8 @@ export type FootagePlanRequest = {
   seed?: number | null;
   keep_locked?: boolean;
   duration_limit_sec?: number | null;
+  start_sec?: number | null;
+  start_mode?: "start" | "chorus" | "auto";
   allow_fallback_background?: boolean;
 };
 

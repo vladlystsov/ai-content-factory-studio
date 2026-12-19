@@ -65,6 +65,7 @@ export function QuickCreatePanel({
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<"ok" | "error">("ok");
+  const [startMode, setStartMode] = useState<"start" | "chorus">("start");
 
   const refreshTracks = async () => {
     setLoadingTracks(true);
@@ -121,6 +122,72 @@ export function QuickCreatePanel({
     }
   };
 
+  const runFull = async () => {
+    if (!selected || busy) return;
+    setBusy(true);
+    setMessage(null);
+    setMessageKind("ok");
+    setVideoUrl(null);
+    const initial: Step[] = [
+      { id: "analyze", label: "Анализ трека", state: "idle" },
+      { id: "lyrics", label: "Субтитры/тайминг", state: "idle" },
+      { id: "plan", label: "Подбор фона и монтаж", state: "idle" },
+      { id: "render", label: "Рендер полного ролика", state: "idle" },
+    ];
+    setSteps(initial);
+    try {
+      let next = initial;
+      const needsAnalysis = !selected.bpm || !selected.duration_sec;
+      if (needsAnalysis) {
+        next = setStep(next, "analyze", { state: "running", detail: "Запускаем анализ..." });
+        setSteps([...next]);
+        const started = await analyzeTrack(selected.id, { activate: true });
+        await waitJob(started.job.id, (j) => {
+          setSteps((cur) => setStep(cur, "analyze", { state: "running", detail: j.stage || j.status }));
+        });
+        next = setStep(next, "analyze", { state: "done", detail: "Готово" });
+        setSteps([...next]);
+      } else {
+        next = setStep(next, "analyze", { state: "done", detail: "Уже есть" });
+        setSteps([...next]);
+      }
+
+      next = setStep(next, "lyrics", { state: "running", detail: "Проверяем лирику..." });
+      setSteps([...next]);
+      try { await generateLyricsDraft(selected.id); next = setStep(next, "lyrics", { state: "done", detail: "Готово" }); }
+      catch (err) { next = setStep(next, "lyrics", { state: "error", detail: `Пропуск: ${errText(err)}` }); }
+      setSteps([...next]);
+
+      next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
+      setSteps([...next]);
+      const planned = await planFootage(selected.id, { variant: 1, keep_locked: false, allow_fallback_background: true, start_mode: "start" });
+      await waitJob(planned.job.id, (j) => { setSteps((cur) => setStep(cur, "plan", { state: "running", detail: j.stage || j.status })); });
+      next = setStep(next, "plan", { state: "done", detail: "План готов" });
+      setSteps([...next]);
+
+      next = setStep(next, "render", { state: "running", detail: "Рендерим полный ролик..." });
+      setSteps([...next]);
+      const render = await startRender(selected.id, { variants: 1, qa_strict: false });
+      const renderJob = await waitJob(render.job.id, (j) => {
+        const pct = typeof j.progress === "number" ? ` ${Math.round(j.progress * 100)}%` : "";
+        setSteps((cur) => setStep(cur, "render", { state: "running", detail: `${j.stage || j.status}${pct}` }));
+      });
+      next = setStep(next, "render", { state: "done", detail: "Готово" });
+      setSteps([...next]);
+      const report = await getRenderReport(renderJob.id, 1).catch(() => null);
+      setVideoUrl(report?.video_url || renderFileUrl(renderJob.id, 1));
+      setMessageKind("ok");
+      setMessage("Полный ролик готов.");
+    } catch (err) {
+      const text = errText(err);
+      setMessageKind("error");
+      setMessage(text);
+      setSteps((cur) => { const running = cur.find((s) => s.state === "running"); return running ? setStep(cur, running.id, { state: "error", detail: text }) : cur; });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const run = async () => {
     if (!selected || busy) return;
     setBusy(true);
@@ -173,6 +240,7 @@ export function QuickCreatePanel({
         variant: 1,
         keep_locked: false,
         duration_limit_sec: PREVIEW_SECONDS,
+        start_mode: startMode,
         allow_fallback_background: true,
       });
       const planJob = await waitJob(planned.job.id, (j) => {
@@ -200,7 +268,7 @@ export function QuickCreatePanel({
         setVideoUrl(renderFileUrl(renderJob.id, 1));
       }
       setMessageKind("ok");
-      setMessage("Превью готово. Можно открыть редактор и донастроить детали.");
+      setMessage("Превью готово. Можно открыть редактор и донастроить детали или собрать полный ролик.");
     } catch (err) {
       const text = errText(err);
       setMessageKind("error");
@@ -261,8 +329,18 @@ export function QuickCreatePanel({
                 ))}
               </select>
             </label>
+            <label className="field quick-mode-field">
+              <span>Начало превью</span>
+              <select value={startMode} onChange={(e) => setStartMode(e.target.value as "start" | "chorus")} disabled={busy}>
+                <option value="start">С начала</option>
+                <option value="chorus">С припева/хука</option>
+              </select>
+            </label>
             <button className="btn btn-primary" type="button" onClick={() => void run()} disabled={busy || !trackId}>
               {busy ? "Генерируем..." : "Сгенерировать превью"}
+            </button>
+            <button className="btn btn-ghost" type="button" onClick={() => void runFull()} disabled={busy || !trackId}>
+              Собрать полный ролик
             </button>
             <button className="btn btn-ghost" type="button" onClick={() => void refreshTracks()} disabled={busy || loadingTracks}>
               {loadingTracks ? "Обновляем..." : "Обновить треки"}
