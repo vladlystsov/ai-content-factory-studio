@@ -640,3 +640,14 @@ export async function importAssetFromUrl(projectId: string, body: { url: string;
     body: JSON.stringify(body),
   });
 }
+
+
+export async function fontsCatalog(): Promise<Array<{family: string}>> {
+  const response = await jsonRequest<{ items: Array<{family: string}> }>("/api/library/fonts/catalog");
+  return response.items ?? [];
+}
+
+export async function resolveFont(family: string): Promise<{ family: string; variants: Array<{name:string;weight:number;style:string;url:string}>; error?: string; preview_css_url?: string }> {
+  const params = new URLSearchParams({ family });
+  return jsonRequest(`/api/library/fonts/resolve?${params.toString()}`);
+}
