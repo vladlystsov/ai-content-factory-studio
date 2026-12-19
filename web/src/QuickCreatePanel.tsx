@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   analyzeTrack,
+  createTrack,
   generateLyricsDraft,
   getJob,
   getRenderReport,
@@ -9,6 +10,7 @@ import {
   planFootage,
   renderFileUrl,
   startRender,
+  uploadAsset,
   type JobInfo,
   type TrackItem,
 } from "./api";
@@ -58,9 +60,11 @@ export function QuickCreatePanel({
   const [trackId, setTrackId] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [loadingTracks, setLoadingTracks] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageKind, setMessageKind] = useState<"ok" | "error">("ok");
 
   const refreshTracks = async () => {
     setLoadingTracks(true);
@@ -87,10 +91,41 @@ export function QuickCreatePanel({
 
   const selected = useMemo(() => tracks.find((t) => t.id === trackId) ?? null, [tracks, trackId]);
 
+  const handleUpload = async (file: File | null) => {
+    if (!file || uploading || busy) return;
+    setUploading(true);
+    setMessage(null);
+    try {
+      const result = await uploadAsset(projectId, file);
+      if (result.asset.kind !== "audio") {
+        setMessageKind("error");
+        setMessage("Загружен файл, но это не аудио. Выберите аудиофайл для быстрого ролика.");
+        await refreshTracks();
+        return;
+      }
+      const existing = tracks.find((t) => t.asset_id === result.asset.id);
+      let targetId = existing?.id ?? null;
+      if (!existing) {
+        const created = await createTrack(projectId, { asset_id: result.asset.id });
+        targetId = created.track.id;
+      }
+      await refreshTracks();
+      if (targetId) setTrackId(targetId);
+      setMessageKind("ok");
+      setMessage(`Трек загружен: ${result.asset.original_name}. Можно нажать «Сгенерировать превью».`);
+    } catch (err) {
+      setMessageKind("error");
+      setMessage(errText(err));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const run = async () => {
     if (!selected || busy) return;
     setBusy(true);
     setMessage(null);
+    setMessageKind("ok");
     setVideoUrl(null);
     const initial: Step[] = [
       { id: "analyze", label: "Анализ трека", state: "idle" },
@@ -164,9 +199,11 @@ export function QuickCreatePanel({
       } else {
         setVideoUrl(renderFileUrl(renderJob.id, 1));
       }
+      setMessageKind("ok");
       setMessage("Превью готово. Можно открыть редактор и донастроить детали.");
     } catch (err) {
       const text = errText(err);
+      setMessageKind("error");
       setMessage(text);
       setSteps((cur) => {
         const running = cur.find((s) => s.state === "running");
@@ -185,8 +222,26 @@ export function QuickCreatePanel({
         <span className="panel-meta">короткое превью {PREVIEW_SECONDS} сек</span>
       </div>
 
+      <div className="quick-upload-row">
+        <label className={"btn btn-ghost btn-sm" + (uploading ? " disabled" : "")}>
+          {uploading ? "Загружаем..." : "Загрузить трек"}
+          <input
+            type="file"
+            accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg"
+            hidden
+            disabled={uploading || busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              e.target.value = "";
+              void handleUpload(f);
+            }}
+          />
+        </label>
+        <span className="quick-upload-hint">или выберите уже загруженный трек ниже</span>
+      </div>
+
       {tracks.length === 0 ? (
-        <div className="empty">Сначала загрузите аудио в разделе треков ниже — затем здесь появится кнопка генерации.</div>
+        <div className="empty">Треков пока нет — загрузите аудио выше, затем нажмите «Сгенерировать превью».</div>
       ) : (
         <>
           <p className="quick-lead">
@@ -233,7 +288,7 @@ export function QuickCreatePanel({
             </ol>
           )}
 
-          {message && <div className={`alert ${videoUrl ? "alert-ok" : "alert-error"}`}>{message}</div>}
+          {message && <div className={`alert ${messageKind === "ok" ? "alert-ok" : "alert-error"}`}>{message}</div>}
 
           {videoUrl && (
             <div className="quick-result">
