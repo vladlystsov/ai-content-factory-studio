@@ -351,7 +351,8 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
     setError(null);
     setNotice(`Запуск (${transcriber})...`);
     try {
-      const started = await transcribeTrackLyrics(trackId, { provider: transcriber });
+      const text = (doc?.raw_text || lines.map((l) => l.text).join("\n") || "").trim();
+      const started = await transcribeTrackLyrics(trackId, { provider: transcriber, text: text || undefined });
       const jobId = started.job_id || started.job.id;
       for (let i = 0; i < 120; i++) {
         await new Promise((r) => setTimeout(r, 1000));

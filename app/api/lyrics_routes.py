@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
+from pydantic import Field
 
 from app.api.deps import AuthDep, DatabaseDep, JobRuntimeDep, LyricsServiceDep, SettingsDep
-from app.contracts import LyricsDocument
+from app.contracts import ACFModel, LyricsDocument
 from app.jobs.service import create_job, job_dict
 from app.lyrics.service import LyricsBundle
 
@@ -141,6 +142,12 @@ def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
     }
 
 
+class LyricsTranscribeRequest(ACFModel):
+    provider: str | None = Field(default=None, max_length=64)
+    duration_limit_sec: float | None = Field(default=None, ge=5.0, le=3600.0)
+    text: str | None = Field(default=None, max_length=20000)
+
+
 @router.post("/tracks/{track_id}/lyrics/transcribe", status_code=status.HTTP_202_ACCEPTED)
 def transcribe_lyrics(
     track_id: str,
@@ -148,9 +155,11 @@ def transcribe_lyrics(
     service: LyricsServiceDep,
     database: DatabaseDep,
     runtime: JobRuntimeDep,
+    payload: LyricsTranscribeRequest | None = None,
     provider: str | None = Query(default=None, max_length=64),
     duration_limit_sec: float | None = Query(default=None, ge=5.0, le=3600.0),
 ) -> dict[str, Any]:
+    req = payload or LyricsTranscribeRequest()
     track, project = service.tracks.get_track(auth.workspace, track_id)
     session = database.session_factory()
     try:
@@ -160,8 +169,9 @@ def transcribe_lyrics(
             project_id=project.id,
             payload={
                 "track_id": track.id,
-                "provider": provider,
-                "duration_limit_sec": duration_limit_sec,
+                "provider": req.provider or provider,
+                "duration_limit_sec": req.duration_limit_sec or duration_limit_sec,
+                "text": req.text,
             },
         )
     finally:

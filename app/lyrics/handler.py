@@ -15,6 +15,7 @@ def make_transcribe_lyrics_handler() -> JobHandler:
         track_id = str(payload.get("track_id") or "")
         provider = payload.get("provider")
         duration_limit_sec = payload.get("duration_limit_sec")
+        text = payload.get("text")
 
         project = ctx.db.get(Project, ctx.project_id)
         if project is None or project.deleted_at is not None:
@@ -44,6 +45,7 @@ def make_transcribe_lyrics_handler() -> JobHandler:
                 track_id=track.id,
                 provider=str(provider) if provider else None,
                 duration_limit_sec=float(duration_limit_sec) if duration_limit_sec is not None else None,
+                text=str(text) if text else None,
                 sync=True,
             )
         except JobCancelled:
