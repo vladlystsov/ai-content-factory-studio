@@ -151,6 +151,12 @@ def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
                 "available": has_model,
                 "requires_model_path": True,
             },
+            {
+                "id": "vosk",
+                "label": "Vosk (фонетический лексикон/Kaldi)",
+                "available": bool((settings.vosk_model_path or "").strip()) or (settings.workspace_root / "models" / "vosk").exists(),
+                "requires_model_path": True,
+            },
         ],
     }
 

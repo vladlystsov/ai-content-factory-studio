@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -493,6 +494,144 @@ class AlignTranscriber(FasterWhisperTranscriber):
         return _make_document(inp=inp, lines=lines, source="aligned", raw_text="\n".join(provided))
 
 
+class VoskTranscriber:
+    name = "vosk"
+
+    def _resolve_model_path(self, settings: Settings) -> Path:
+        raw = (settings.vosk_model_path or "").strip()
+        candidates: list[Path] = []
+        if raw:
+            candidates.append(Path(raw))
+            candidates.append((settings.workspace_root / raw).resolve())
+        candidates.append((settings.workspace_root / "models" / "vosk" / "model").resolve())
+        # common extracted folder names
+        root = (settings.workspace_root / "models" / "vosk").resolve()
+        if root.is_dir():
+            for child in sorted(root.iterdir()):
+                if child.is_dir():
+                    candidates.append(child)
+        for cand in candidates:
+            if cand.is_dir() and (cand / "conf").exists():
+                return cand
+        raise TranscribeUnavailable(
+            "Vosk модель не найдена. Укажите ACF_VOSK_MODEL_PATH или положите модель в workspace/models/vosk/<model>/"
+        )
+
+    def _ensure_wav16k(self, audio_path: Path, *, settings: Settings) -> Path:
+        import subprocess
+        import tempfile
+
+        from app.media.tools import find_ffmpeg_tool
+
+        # if already wav, still convert to safe format
+        tmp = Path(tempfile.gettempdir()) / f"acf_vosk_{audio_path.stem}.wav"
+        ffmpeg = find_ffmpeg_tool("ffmpeg", settings.ffmpeg_path)
+        if ffmpeg is None:
+            if audio_path.suffix.lower() == ".wav":
+                return audio_path
+            raise TranscribeUnavailable("FFmpeg не найден для конвертации аудио под Vosk")
+        cmd = [ffmpeg, "-y", "-i", str(audio_path), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(tmp)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0 or not tmp.exists():
+            raise TranscribeUnavailable(f"Не удалось подготовить аудио для Vosk: {(proc.stderr or proc.stdout)[-300:]}")
+        return tmp
+
+    def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
+        try:
+            from vosk import KaldiRecognizer, Model  # type: ignore
+        except Exception as exc:  # pragma: no cover
+            raise TranscribeUnavailable("Пакет vosk не установлен") from exc
+        import json as _json
+        import wave
+
+        model_path = self._resolve_model_path(settings)
+        wav_path = self._ensure_wav16k(inp.audio_path, settings=settings)
+        try:
+            with wave.open(str(wav_path), "rb") as wf:
+                if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+                    raise TranscribeUnavailable("Vosk ожидает mono PCM16 WAV")
+                model = Model(str(model_path))
+                rec = KaldiRecognizer(model, wf.getframerate())
+                rec.SetWords(True)
+                results: list[dict[str, Any]] = []
+                while True:
+                    data = wf.readframes(4000)
+                    if len(data) == 0:
+                        break
+                    if rec.AcceptWaveform(data):
+                        with contextlib.suppress(Exception):
+                            results.append(_json.loads(rec.Result()))
+                with contextlib.suppress(Exception):
+                    results.append(_json.loads(rec.FinalResult()))
+        except TranscribeUnavailable:
+            raise
+        except Exception as exc:
+            raise TranscribeUnavailable(f"Не удалось открыть/прочитать WAV для Vosk: {exc}") from exc
+
+        # Collect words
+        words: list[dict[str, Any]] = []
+        for res in results:
+            for w in (res.get("result") or []):
+                text = str(w.get("word") or "").strip()
+                if not text:
+                    continue
+                start = float(w.get("start", 0.0) or 0.0)
+                end = float(w.get("end", start) or start)
+                conf = float(w.get("conf", 0.0) or 0.0)
+                conf = max(0.0, min(1.0, conf))
+                words.append({"start": start, "end": end, "text": text, "conf": conf})
+
+        if not words:
+            # fallback to text-only result
+            texts = [str(r.get("text") or "").strip() for r in results if str(r.get("text") or "").strip()]
+            if not texts:
+                raise TranscribeUnavailable("Vosk не вернул распознанный текст. Проверьте модель/аудио.")
+            # make one line
+            text = " ".join(texts)
+            end_ms = _seconds_to_ms(min(inp.duration_sec, 5.0))
+            line = LyricsLine(index=0, start_ms=0, end_ms=max(200, end_ms), text=text, raw_text=text, confidence=0.5, flags=["vosk"], words=[LyricsWord(index=0, start_ms=0, end_ms=max(200, end_ms), text=text, confidence=0.5)])
+            return _make_document(inp=inp, lines=[line], source="aligned", raw_text=text)
+
+        # Group words into lines by pauses / max length.
+        lines_out: list[LyricsLine] = []
+        cur: list[dict[str, Any]] = []
+        max_gap = 0.8
+        max_words = 8
+        max_dur = 5.0
+
+        def flush() -> None:
+            if not cur:
+                return
+            start_ms = _seconds_to_ms(cur[0]["start"])
+            end_ms = _seconds_to_ms(max(cur[-1]["end"], cur[0]["start"] + 0.2))
+            text = " ".join(w["text"] for w in cur).strip()
+            if not text:
+                cur.clear()
+                return
+            line_words: list[LyricsWord] = []
+            for wi, w in enumerate(cur):
+                ws = max(start_ms, _seconds_to_ms(w["start"]))
+                we = max(ws, _seconds_to_ms(w["end"]))
+                we = min(max(we, ws + 50), max(end_ms, ws + 50))
+                line_words.append(LyricsWord(index=wi, start_ms=ws, end_ms=we, text=w["text"], confidence=w["conf"]))
+            conf = sum(w["conf"] for w in cur) / len(cur)
+            lines_out.append(LyricsLine(index=len(lines_out), start_ms=start_ms, end_ms=max(end_ms, start_ms + 200), text=text, raw_text=text, confidence=max(0.0, min(1.0, conf)), flags=["vosk"], words=line_words))
+            cur.clear()
+
+        for w in words:
+            if cur:
+                gap = float(w["start"]) - float(cur[-1]["end"])
+                dur = float(w["end"]) - float(cur[0]["start"])
+                if gap >= max_gap or len(cur) >= max_words or dur >= max_dur:
+                    flush()
+            cur.append(w)
+        flush()
+
+        if not lines_out:
+            raise TranscribeUnavailable("Vosk не смог сформировать строки")
+        return _make_document(inp=inp, lines=lines_out, source="aligned", raw_text="\n".join(line.text for line in lines_out))
+
+
 def get_transcriber(name: str | None, settings: Settings) -> LyricsTranscriber:
     selected = (name or settings.lyrics_transcriber or "draft").strip().lower()
     if selected in {"", "none", "off", "disabled"}:
@@ -505,4 +644,6 @@ def get_transcriber(name: str | None, settings: Settings) -> LyricsTranscriber:
         return AlignTranscriber()
     if selected in {"whisper-nbest", "nbest", "pure-b"}:
         return NBestWhisperTranscriber()
+    if selected in {"vosk", "kaldi", "phonetic-lexicon"}:
+        return VoskTranscriber()
     raise TranscribeUnavailable(f"Неизвестный провайдер распознавания: {selected}")
