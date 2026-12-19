@@ -382,6 +382,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     return out;
   }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks, bundle?.edl?.audio]);
 
+  const timelineDuration = useMemo(() => {
+    const ends = items.map((it) => it.end);
+    const maxEnd = ends.length ? Math.max(...ends) : duration;
+    return Math.max(duration, 30, maxEnd + 15);
+  }, [duration, items]);
+
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
 
   useEffect(() => {
@@ -496,12 +502,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   };
 
   const seekTo = (sec: number) => {
-    const next = clamp(sec, 0, duration);
+    const maxT = Math.max(duration, timelineDuration);
+    const next = clamp(sec, 0, maxT);
     setPlayhead(next);
     const v = videoRef.current;
     if (!v) return;
     if (previewMode === "render" && renderedVideoUrl) {
-      try { v.currentTime = next; } catch { /* ignore */ }
+      try { v.currentTime = Math.min(next, duration); } catch { /* ignore */ }
       return;
     }
     const seg = segments.find((s) => next >= s.timeline_start && next < s.timeline_end);
@@ -531,7 +538,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       return;
     }
     const nextTracks = [...(bundle.edl.video_tracks ?? [])];
-    nextTracks.push({ name: `Видео ${nextTracks.length + 1}`, segments: [] });
+    nextTracks.push({ name: `Дорожка ${nextTracks.length + 1}`, segments: [] });
     const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
     setBundle(next); bundleRef.current = next;
     try {
@@ -1065,7 +1072,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         </div>
       </div>
 
-      <div className="editor-main">
+      <div className={"editor-main" + (height >= width ? " editor-main-vertical" : " editor-main-horizontal")}>
         <aside className="editor-left" aria-label="Медиа">
           <MediaBin
             projectId={projectId}
@@ -1130,7 +1137,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
           <div className="editor-player-bar">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => seekTo(0)}>⏮</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setPlaying((p) => !p)}>{playing ? "Пауза" : "Играть"}</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => { if (!playing && playhead >= duration - 0.05) seekTo(0); setPlaying((p) => !p); }}>{playing ? "Пауза" : "Играть"}</button>
             <div className="editor-time">{fmtTime(playhead)} / {fmtTime(duration)}</div>
             <input className="editor-seek" type="range" min={0} max={duration} step={0.01} value={Math.min(playhead, duration)} onChange={(e) => seekTo(Number(e.target.value))} />
             <button type="button" className={"btn btn-ghost btn-sm" + (proxyBusy ? " disabled" : "")} disabled={!trackId || proxyBusy || resolvingTrack} onClick={() => void handleBuildProxy()}>{proxyBusy ? "..." : "Proxy 540p"}</button>
@@ -1372,28 +1379,22 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Видео-дорожка</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
-              if (!bundle || !trackId) return;
-              const nextAudio = [...(bundle.edl.audio_tracks ?? []), { asset_id: bundle.edl.audio.asset_id, in: 0, out: Math.min(5, bundle.edl.duration_sec), timeline_start: 0, timeline_end: Math.min(5, bundle.edl.duration_sec), fade_in: 0, fade_out: 0, loudness_lufs: -14 }];
-              const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: nextAudio } };
-              setBundle(next); bundleRef.current = next;
-              void ds.saveEdl(trackId, next.edl).then(() => { setDropNotice("Добавлена аудио-дорожка в EDL (skeleton)."); onChanged?.(); }).catch((err) => setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"));
-            }}>+ Аудио-дорожка</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Дорожка</button>
           </div>
         </div>
         <div className="editor-timeline-scroll">
-          <div className="editor-ruler" style={{ marginLeft: 120, width: Math.max(600, duration * zoom) }}>
-            {Array.from({ length: Math.max(1, Math.floor(duration / 2)) + 1 }, (_, i) => {
+          <div className="editor-ruler" style={{ marginLeft: 120, width: Math.max(600, timelineDuration * zoom), position: 'relative', cursor: 'pointer' }} onClick={(e) => { const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect(); const t = ((e.clientX - rect.left) / Math.max(1, rect.width)) * timelineDuration; seekTo(t); setPlaying(true); }}>
+            {Array.from({ length: Math.max(1, Math.floor(timelineDuration / 2)) + 1 }, (_, i) => {
               const sec = i * 2;
               return <span key={i} style={{ left: sec * zoom, position: "absolute" }}>{fmtTime(sec)}</span>;
             })}
           </div>
-          <div className="editor-tracks" style={{ width: Math.max(600, duration * zoom + 120) }}>
+          <div className="editor-tracks" style={{ width: Math.max(600, timelineDuration * zoom + 120) }}>
             {tracks.map((tr) => {
               const trackItems = items.filter((it) => it.trackId === tr.id);
+              const trackKind = tr.id.startsWith('vtrack-') ? 'video' : tr.id.startsWith('atrack-') ? 'audio' : tr.id.startsWith('strack-') ? 'subtitle' : (trackItems[0]?.kind ?? 'generic');
               return (
-                <div key={tr.id} className={"editor-track-row" + (tr.hidden ? " is-hidden" : "")}>
+                <div key={tr.id} className={"editor-track-row" + (tr.hidden ? " is-hidden" : "") + ` editor-track-kind-${trackKind}`}>
                   <div className="editor-track-controls">
                     <span className="editor-track-name" title={tr.name}>{tr.name}</span>
                     <div className="editor-track-btns">
@@ -1403,13 +1404,15 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   </div>
                   <div
                     className="editor-track-lane"
-                    style={{ width: Math.max(600, duration * zoom) }}
+                    style={{ width: Math.max(600, timelineDuration * zoom) }}
                     onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }}
                     onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")}
                     onDrop={(e) => void handleTimelineDrop(tr.id, e)}
                     onClick={(e) => {
                       const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
-                      seekTo(((e.clientX - rect.left) / Math.max(1, rect.width)) * duration);
+                      const t = ((e.clientX - rect.left) / Math.max(1, rect.width)) * timelineDuration;
+                      seekTo(t);
+                      setPlaying(true);
                     }}
                   >
                     {trackItems.map((it) => {
@@ -1479,6 +1482,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                 </div>
               );
             })}
+            <div className="editor-track-row editor-track-add-row">
+              <div className="editor-track-controls">
+                <button type="button" className="editor-track-add-btn" onClick={() => void addTrack()} title="Добавить дорожку">+</button>
+              </div>
+              <div className="editor-track-lane editor-track-lane-add" style={{ width: Math.max(600, timelineDuration * zoom) }} />
+            </div>
           </div>
         </div>
       </section>
