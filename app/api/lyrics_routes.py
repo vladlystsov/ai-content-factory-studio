@@ -145,6 +145,12 @@ def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
                 "available": True,
                 "requires_model_path": False,
             },
+            {
+                "id": "whisper-nbest",
+                "label": "Whisper N-best (pure B, медленнее)",
+                "available": has_model,
+                "requires_model_path": True,
+            },
         ],
     }
 
