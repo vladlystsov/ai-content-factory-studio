@@ -658,6 +658,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (selectedItem.kind === "subtitle") {
       const idx = selectedItem.subtitleIndex;
       if (idx == null) return;
+      const ev = (previewRef.current?.subtitle_events ?? [])[idx];
       setPreview((prev) => {
         if (!prev) return prev;
         const evs = [...(prev.subtitle_events ?? [])];
@@ -665,10 +666,74 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         return { ...prev, subtitle_events: evs };
       });
       setSelectedItemId(null);
-      setDropNotice("Субтитр удалён из превью (в лирике останется до ручного редактирования).");
+      if (trackId && ev) {
+        try {
+          const bundleL = await getTrackLyrics(trackId);
+          const doc = bundleL.lyrics;
+          const targetStart = Math.round(ev.start * 1000);
+          const targetEnd = Math.round(ev.end * 1000);
+          let removeIndex = -1;
+          for (let i = 0; i < doc.lines.length; i++) {
+            const line = doc.lines[i];
+            const sameText = (line.text || "").trim() === (ev.text || "").trim();
+            const close = Math.abs(line.start_ms - targetStart) < 800 && Math.abs(line.end_ms - targetEnd) < 1200;
+            if (sameText && close) { removeIndex = i; break; }
+            if (removeIndex < 0 && close) removeIndex = i;
+          }
+          if (removeIndex >= 0) {
+            const nextLines = doc.lines.filter((_, i) => i !== removeIndex);
+            await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+            setDropNotice("Субтитр удалён и сохранён в лирике.");
+            onChanged?.();
+            refresh();
+          } else {
+            setDropNotice("Субтитр удалён из превью (в лирике совпадение не найдено).");
+          }
+        } catch {
+          setDropNotice("Субтитр удалён из превью, но сохранить в лирику не удалось.");
+        }
+      } else {
+        setDropNotice("Субтитр удалён из превью.");
+      }
       return;
     }
     setDropNotice("Этот элемент нельзя удалить (пока).");
+  };
+
+  const insertSubtitleAtPlayhead = async () => {
+    if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
+    const start = clamp(playhead, 0, Math.max(0, duration - 0.5));
+    const end = clamp(start + 2, start + 0.2, duration);
+    const text = "Новый субтитр";
+    try {
+      const bundleL = await getTrackLyrics(trackId).catch(() => null);
+      const base = bundleL?.lyrics;
+      if (!base) {
+        setPreview((prev) => {
+          const cur = prev ?? { edl: bundle?.edl as any, subtitle_events: [], proxy_urls: {}, audio_url: audioUrl };
+          return { ...cur, subtitle_events: [...(cur.subtitle_events ?? []), { start, end, text }].sort((a,b)=>a.start-b.start) };
+        });
+        setDropNotice("Субтитр добавлен в превью (документ лирики не найден).");
+        return;
+      }
+      const newLine = {
+        index: base.lines.length,
+        start_ms: Math.round(start * 1000),
+        end_ms: Math.round(end * 1000),
+        text,
+        raw_text: text,
+        confidence: 1,
+        flags: [],
+        words: [{ index: 0, start_ms: Math.round(start * 1000), end_ms: Math.round(end * 1000), text, confidence: 1 }],
+      };
+      const nextLines = [...base.lines, newLine].sort((a,b)=>a.start_ms-b.start_ms).map((l,i)=>({ ...l, index: i }));
+      await saveTrackLyrics(trackId, { ...base, lines: nextLines } as any);
+      setDropNotice("Субтитр добавлен и сохранён в лирику.");
+      onChanged?.();
+      refresh();
+    } catch (err) {
+      setDropNotice(err instanceof Error ? err.message : "Не удалось добавить субтитр");
+    }
   };
 
   const splitSelectedAtPlayhead = async () => {
@@ -895,6 +960,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
               <input type="range" min={30} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
             </label>
             <button type="button" className={"btn btn-ghost btn-sm" + (snapEnabled ? " editor-tab-active" : "")} onClick={() => setSnapEnabled((v) => !v)}>Snap {snapEnabled ? "ON" : "OFF"}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={addTrack}>+ Дорожка</button>
