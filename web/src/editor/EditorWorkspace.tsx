@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ApiError, createTrack, listTracks, type ProjectManifest } from "../api";
-import { importAssetFromUrl, type EdlBundle, type FootageItem, type PreviewData } from "./editorApi";
+import { importAssetFromUrl, type EdlBundle, type EditDecisionList, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
 import { PromoPanel } from "./PromoPanel";
@@ -71,6 +71,35 @@ function fmtTime(sec: number): string {
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
+function gainToDb(gain: number): number {
+  const g = Math.max(0.0001, gain);
+  return 20 * Math.log10(g);
+}
+function dbToGain(db: number): number {
+  const clamped = Math.max(-60, Math.min(12, db));
+  return Math.pow(10, clamped / 20);
+}
+function fmtDb(db: number): string {
+  const v = Math.max(-60, Math.min(12, db));
+  return `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`;
+}
+
+function expandEdlToFit(edl: EditDecisionList): EditDecisionList {
+  let maxEnd = edl.duration_sec;
+  for (const t of edl.video_tracks ?? []) for (const seg of t.segments ?? []) maxEnd = Math.max(maxEnd, seg.timeline_end ?? 0);
+  for (const a of (edl.audio_tracks ?? []) as any[]) maxEnd = Math.max(maxEnd, Number(a.timeline_end ?? 0));
+  for (const ev of edl.subtitles?.events ?? []) maxEnd = Math.max(maxEnd, ev.end ?? 0);
+  if (maxEnd <= edl.duration_sec + 0.01) return edl;
+  const nextDur = Math.ceil(maxEnd + 0.01);
+  const fragStart = edl.fragment?.start ?? 0;
+  return {
+    ...edl,
+    duration_sec: nextDur,
+    fragment: { start: fragStart, end: fragStart + nextDur },
+    audio: { ...edl.audio, out: fragStart + nextDur } as any,
+  };
+}
+
 function snapValue(v: number, points: number[], threshold: number): number {
   let best = v;
   let bestDist = threshold;
@@ -112,7 +141,6 @@ async function loadFilmstrip(src: string, inSec: number, outSec: number, count: 
     video.muted = true;
     video.preload = "metadata";
     video.playsInline = true;
-    video.crossOrigin = "anonymous";
     video.src = src;
     const dur = Math.max(0.1, outSec - inSec);
     const times = Array.from({ length: count }, (_, i) => inSec + (i / Math.max(1, count - 1)) * Math.max(0, dur - 0.05));
@@ -222,7 +250,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
-  const volDragRef = useRef<{ itemId: string; startY: number; orig: number } | null>(null);
+  const volDragRef = useRef<{ itemId: string; startY: number; origDb: number } | null>(null);
+  const dragTrackRef = useRef<string | null>(null);
 
   const renderQueue = useRenderQueue({ projectId, dataSource: ds, trackId, onManifest, onChanged });
   const refresh = useCallback(() => setRefreshKey((v) => v + 1), []);
@@ -408,7 +437,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const a = audioRef.current;
     if (playing) { void v?.play().catch(() => undefined); void a?.play().catch(() => undefined); }
     else { v?.pause(); a?.pause(); }
-  }, [playing, previewVideoUrl, audioUrl]);
+  }, [playing]);
 
   // when segment/source changes, seek to correct in-point
   useEffect(() => {
@@ -542,7 +571,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
     setBundle(next); bundleRef.current = next;
     try {
-      await ds.saveEdl(trackId, next.edl);
+      await ds.saveEdl(trackId, expandEdlToFit(next.edl));
       setDropNotice("Добавлена видео-дорожка (overlay) в EDL.");
       onChanged?.();
     } catch (err) {
@@ -551,6 +580,61 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   };
   const toggleMute = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, muted: !t.muted } : t));
   const toggleHide = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, hidden: !t.hidden } : t));
+
+  const renameTrack = (id: string) => {
+    const tr = tracks.find((t) => t.id === id);
+    const name = window.prompt('Название дорожки', tr?.name ?? '');
+    if (name == null) return;
+    const nextName = name.trim() || tr?.name || 'Дорожка';
+    setTracks((prev) => prev.map((t) => t.id === id ? { ...t, name: nextName } : t));
+    // persist video track names in EDL
+    const m = id.match(/^vtrack-(\d+)$/);
+    if (m && bundleRef.current?.edl && trackId) {
+      const idx = parseInt(m[1], 10);
+      const edl = bundleRef.current.edl;
+      if (edl.video_tracks[idx]) {
+        const vts = [...edl.video_tracks];
+        vts[idx] = { ...vts[idx], name: nextName };
+        const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
+        setBundle(next); bundleRef.current = next;
+        void ds.saveEdl(trackId, expandEdlToFit(next.edl)).catch(() => undefined);
+      }
+    }
+  };
+
+  const deleteTrack = async (id: string) => {
+    if (id === 'vtrack-0' || id === 'atrack-main' || id === 'strack-0') {
+      setDropNotice('Базовую дорожку нельзя удалить (можно скрыть).');
+      return;
+    }
+    const vm = id.match(/^vtrack-(\d+)$/);
+    if (vm && bundleRef.current?.edl && trackId) {
+      const idx = parseInt(vm[1], 10);
+      const edl = bundleRef.current.edl;
+      if (idx <= 0 || !edl.video_tracks[idx]) return;
+      const vts = edl.video_tracks.filter((_, i) => i !== idx);
+      const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
+      setBundle(next); bundleRef.current = next;
+      setTracks((prev) => prev.filter((t) => t.id !== id));
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice('Дорожка удалена.'); onChanged?.(); refresh(); }
+      catch (err) { setDropNotice(err instanceof Error ? err.message : 'Не удалось сохранить EDL'); }
+      return;
+    }
+    const am = id.match(/^atrack-(\d+)$/);
+    if (am && bundleRef.current?.edl && trackId) {
+      const idx = parseInt(am[1], 10) - 1;
+      const edl = bundleRef.current.edl;
+      const arr = [...(edl.audio_tracks ?? [])];
+      if (idx < 0 || !arr[idx]) { setTracks((prev) => prev.filter((t) => t.id !== id)); return; }
+      arr.splice(idx, 1);
+      const next = { ...bundleRef.current, edl: { ...edl, audio_tracks: arr } };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice('Аудио-дорожка удалена.'); onChanged?.(); refresh(); }
+      catch (err) { setDropNotice(err instanceof Error ? err.message : 'Не удалось сохранить EDL'); }
+      return;
+    }
+    setTracks((prev) => prev.filter((t) => t.id !== id));
+  };
 
   const handleTimelineDrop = async (trackLaneId: string, e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -603,7 +687,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             nextTracks[dstTi] = { ...dstTrack, segments: [...dstTrack.segments, seg].sort((a,b)=>a.timeline_start-b.timeline_start) };
             const next = { ...(bundleRef.current ?? bundle), edl: { ...edl, video_tracks: nextTracks } };
             setBundle(next); bundleRef.current = next;
-            try { await ds.saveEdl(trackId, next.edl); setDropNotice("Сегмент перенесён между видео-дорожками EDL."); onChanged?.(); }
+            try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Сегмент перенесён между видео-дорожками EDL."); onChanged?.(); }
             catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
             return;
           }
@@ -689,7 +773,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
           nextTracks[dstTi] = { ...vt, segments: [...vt.segments, newSeg].sort((a,b)=>a.timeline_start-b.timeline_start) };
           const next = { ...(bundleRef.current ?? bundle)!, edl: { ...edl, video_tracks: nextTracks } };
           setBundle(next); bundleRef.current = next;
-          try { await ds.saveEdl(trackId, next.edl); setDropNotice(`Клип добавлен на overlay-дорожку (${vt.name || `Видео ${dstTi+1}`}).`); onChanged?.(); }
+          try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice(`Клип добавлен на overlay-дорожку (${vt.name || `Видео ${dstTi+1}`}).`); onChanged?.(); }
           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
           return;
         }
@@ -710,7 +794,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
           if (idx < nextAudio.length) nextAudio[idx] = item; else nextAudio.push(item);
           const next = { ...(bundleRef.current ?? bundle)!, edl: { ...edl, audio_tracks: nextAudio } };
           setBundle(next); bundleRef.current = next;
-          try { await ds.saveEdl(trackId, next.edl); setDropNotice("Аудио добавлено на дополнительную аудио-дорожку EDL."); onChanged?.(); }
+          try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио добавлено на дополнительную аудио-дорожку EDL."); onChanged?.(); }
           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
           return;
         }
@@ -761,18 +845,19 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const pts = getSnapPoints(item.id);
       let ns = origStart;
       let ne = origEnd;
+      const limit = Math.max(timelineDuration, duration, 30);
       if (mode === "move") {
         const len = origEnd - origStart;
-        ns = clamp(origStart + dxSec, 0, Math.max(0, duration - len));
+        ns = clamp(origStart + dxSec, 0, Math.max(0, limit - len));
         ns = snapValue(ns, pts, threshold);
         if (Math.abs((ns + len) - snapValue(ns + len, pts, threshold)) < Math.abs(ns - snapValue(ns, pts, threshold))) {
-          ns = clamp(snapValue(ns + len, pts, threshold) - len, 0, Math.max(0, duration - len));
+          ns = clamp(snapValue(ns + len, pts, threshold) - len, 0, Math.max(0, limit - len));
         }
         ne = ns + len;
       } else if (mode === "resize-l") {
         ns = snapValue(clamp(origStart + dxSec, 0, ne - minDur), pts, threshold);
       } else if (mode === "resize-r") {
-        ne = snapValue(clamp(origEnd + dxSec, ns + minDur, duration), pts, threshold);
+        ne = snapValue(clamp(origEnd + dxSec, ns + minDur, limit), pts, threshold);
       }
       const newSeg = { ...seg, timeline_start: ns, timeline_end: ne };
       if (mode === "resize-r") {
@@ -807,9 +892,10 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         let ne = drag.origEnd;
         const threshold = 10 / Math.max(10, zoom);
         const pts = getSnapPoints(drag.id);
-        if (drag.mode === "move") { const len = drag.origEnd - drag.origStart; ns = clamp(drag.origStart + dxSec, 0, Math.max(0, duration - len)); ns = snapValue(ns, pts, threshold); ne = ns + len; }
+        const limit = Math.max(timelineDuration, duration, 30);
+        if (drag.mode === "move") { const len = drag.origEnd - drag.origStart; ns = clamp(drag.origStart + dxSec, 0, Math.max(0, limit - len)); ns = snapValue(ns, pts, threshold); ne = ns + len; }
         if (drag.mode === "resize-l") { ns = snapValue(clamp(drag.origStart + dxSec, 0, ne - 0.2), pts, threshold); }
-        if (drag.mode === "resize-r") { ne = snapValue(clamp(drag.origEnd + dxSec, ns + 0.2, duration), pts, threshold); }
+        if (drag.mode === "resize-r") { ne = snapValue(clamp(drag.origEnd + dxSec, ns + 0.2, limit), pts, threshold); }
         evs[idx] = { ...cur, start: ns, end: ne };
         return { ...prev, subtitle_events: evs };
       });
@@ -862,7 +948,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
     if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try {
-        await ds.saveEdl(trackId, bundleRef.current.edl);
+        const edl = expandEdlToFit(bundleRef.current.edl);
+        if (edl !== bundleRef.current.edl) {
+          const next = { ...bundleRef.current, edl };
+          setBundle(next); bundleRef.current = next;
+        }
+        await ds.saveEdl(trackId, edl);
         setDropNotice("Видео-сегмент сохранён в EDL.");
         onChanged?.();
       } catch (err) {
@@ -903,16 +994,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     e.stopPropagation();
     e.preventDefault();
     setSelectedItemId(item.id);
-    volDragRef.current = { itemId: item.id, startY: e.clientY, orig: getAudioVolume(item) };
+    volDragRef.current = { itemId: item.id, startY: e.clientY, origDb: gainToDb(getAudioVolume(item)) };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onVolumePointerMove = (e: React.PointerEvent) => {
     const drag = volDragRef.current;
     if (!drag) return;
     const dy = drag.startY - e.clientY; // up = louder
-    const next = clamp(drag.orig + dy / 80, 0, 4);
+    const nextDb = clamp(drag.origDb + dy / 2, -60, 12);
     const item = items.find((it) => it.id === drag.itemId);
-    if (item) setAudioVolumeLocal(item, next);
+    if (item) setAudioVolumeLocal(item, dbToGain(nextDb));
   };
   const onVolumePointerUp = async (e: React.PointerEvent) => {
     const drag = volDragRef.current;
@@ -920,7 +1011,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     volDragRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
     if (trackId && bundleRef.current?.edl) {
-      try { await ds.saveEdl(trackId, bundleRef.current.edl); onChanged?.(); } catch { /* keep local */ }
+      try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); onChanged?.(); } catch { /* keep local */ }
     }
   };
 
@@ -936,7 +1027,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
       setBundle(next); bundleRef.current = next;
       setSelectedItemId(null);
-      try { await ds.saveEdl(trackId, next.edl); setDropNotice("Видео-сегмент удалён."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Видео-сегмент удалён."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "subtitle") {
@@ -986,8 +1077,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const insertSubtitleAtPlayhead = async () => {
     if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
-    const start = clamp(playhead, 0, Math.max(0, duration - 0.5));
-    const end = clamp(start + 2, start + 0.2, duration);
+    const limit = Math.max(timelineDuration, duration, 30);
+    const start = clamp(playhead, 0, Math.max(0, limit - 0.5));
+    const end = clamp(start + 2, start + 0.2, limit);
     const text = "Новый субтитр";
     try {
       const bundleL = await getTrackLyrics(trackId).catch(() => null);
@@ -1038,7 +1130,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     nextTracks[ti] = { ...vt, segments: segmentsNext };
     const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
     setBundle(next); bundleRef.current = next;
-    try { await ds.saveEdl(trackId, next.edl); setDropNotice("Клип разрезан."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+    try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип разрезан."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
   };
 
   useEffect(() => {
@@ -1250,12 +1342,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       </label>
                     )}
                     {selectedItem.kind === "audio" && (
-                      <label className="editor-prop-row"><span>Громкость</span>
-                        <input type="number" step="0.05" min={0} max={4}
-                          value={getAudioVolume(selectedItem).toFixed(2)}
+                      <label className="editor-prop-row"><span>Громкость (dB)</span>
+                        <input type="number" step="0.5" min={-60} max={12}
+                          value={gainToDb(getAudioVolume(selectedItem)).toFixed(1)}
                           onChange={(e) => {
-                            const v = clamp(Number(e.target.value || 0), 0, 4);
-                            setAudioVolumeLocal(selectedItem, v);
+                            const db = clamp(Number(e.target.value || 0), -60, 12);
+                            setAudioVolumeLocal(selectedItem, dbToGain(db));
                           }} />
                       </label>
                     )}
@@ -1292,7 +1384,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                     {selectedItem.kind === "audio" && (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                         if (!trackId || !bundleRef.current?.edl) return;
-                        try { await ds.saveEdl(trackId, bundleRef.current.edl); setDropNotice("Аудио-настройки сохранены."); onChanged?.(); }
+                        try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Аудио-настройки сохранены."); onChanged?.(); }
                         catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
                       }}>Сохранить аудио</button>
                     )}
@@ -1316,7 +1408,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                         } as any;
                         const next = { ...bundleRef.current, edl: { ...bundleRef.current.edl, audio_tracks: [...(bundleRef.current.edl.audio_tracks ?? []), at] } };
                         setBundle(next); bundleRef.current = next;
-                        try { await ds.saveEdl(trackId, next.edl); setDropNotice("Аудио из видео добавлено как отдельная аудио-дорожка (можно настроить громкость/fade)." ); onChanged?.(); refresh(); }
+                        try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио из видео добавлено как отдельная аудио-дорожка (можно настроить громкость/fade)." ); onChanged?.(); refresh(); }
                         catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
                       }}>Отделить аудио</button>
                     )}
@@ -1324,7 +1416,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                         if (!trackId || !bundleRef.current?.edl) return;
                         try {
-                          await ds.saveEdl(trackId, bundleRef.current.edl);
+                          await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl));
                           setDropNotice("Тайминг видео-сегмента сохранён.");
                           onChanged?.();
                         } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -1394,12 +1486,29 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
               const trackItems = items.filter((it) => it.trackId === tr.id);
               const trackKind = tr.id.startsWith('vtrack-') ? 'video' : tr.id.startsWith('atrack-') ? 'audio' : tr.id.startsWith('strack-') ? 'subtitle' : (trackItems[0]?.kind ?? 'generic');
               return (
-                <div key={tr.id} className={"editor-track-row" + (tr.hidden ? " is-hidden" : "") + ` editor-track-kind-${trackKind}`}>
-                  <div className="editor-track-controls">
-                    <span className="editor-track-name" title={tr.name}>{tr.name}</span>
+                <div key={tr.id} className={"editor-track-row" + (tr.hidden ? " is-hidden" : "") + ` editor-track-kind-${trackKind}`}
+                  onDragOver={(e) => { if (dragTrackRef.current) e.preventDefault(); }}
+                  onDrop={() => {
+                    const from = dragTrackRef.current;
+                    dragTrackRef.current = null;
+                    if (!from || from === tr.id) return;
+                    setTracks((prev) => {
+                      const arr = [...prev];
+                      const fi = arr.findIndex((x) => x.id === from);
+                      const ti = arr.findIndex((x) => x.id === tr.id);
+                      if (fi < 0 || ti < 0) return prev;
+                      const [m] = arr.splice(fi, 1);
+                      arr.splice(ti, 0, m);
+                      return arr;
+                    });
+                  }}
+                >
+                  <div className="editor-track-controls" draggable onDragStart={() => { dragTrackRef.current = tr.id; }} onDragEnd={() => { dragTrackRef.current = null; }}>
+                    <span className="editor-track-name" title={tr.name} onDoubleClick={() => renameTrack(tr.id)} style={{cursor:'text'}}>{tr.name}</span>
                     <div className="editor-track-btns">
                       <button type="button" className={"editor-track-btn" + (tr.muted ? " is-off" : "")} title="Mute" onClick={() => toggleMute(tr.id)}>M</button>
                       <button type="button" className={"editor-track-btn" + (tr.hidden ? " is-off" : "")} title="Hide" onClick={() => toggleHide(tr.id)}>H</button>
+                      <button type="button" className="editor-track-btn" title="Удалить дорожку" onClick={() => void deleteTrack(tr.id)}>×</button>
                     </div>
                   </div>
                   <div
@@ -1419,8 +1528,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       const left = it.start * zoom;
                       const w = Math.max(8, (it.end - it.start) * zoom);
                       const selected = selectedItemId === it.id;
-                      const segIndex = it.kind === "video" ? parseInt(it.id.split("-")[1] || "-1", 10) : -1;
-                      const seg = segIndex >= 0 ? segments[segIndex] : undefined;
+                      const vti = it.videoTrackIndex ?? 0;
+                      const vsi = it.videoSegmentIndex ?? -1;
+                      const seg = (it.kind === "video" && vsi >= 0) ? (videoTracks[vti]?.segments?.[vsi]) : undefined;
                       const src = seg ? (preview?.proxy_urls?.[seg.asset_id] || footage.find((f) => f.asset_id === seg.asset_id)?.stream_url || "") : "";
                       return (
                         <div
@@ -1465,7 +1575,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                                 <div
                                   className="editor-audio-volume-handle"
                                   style={{ bottom: `${2 + (28 - volY) - 5}px` }}
-                                  title={`Громкость: ${vol.toFixed(2)} (потяните вверх/вниз)`}
+                                  title={`Громкость: ${fmtDb(gainToDb(vol))} (потяните вверх/вниз)`}
                                   onPointerDown={(e) => onVolumePointerDown(e, it)}
                                   onPointerMove={onVolumePointerMove}
                                   onPointerUp={(e) => void onVolumePointerUp(e)}
