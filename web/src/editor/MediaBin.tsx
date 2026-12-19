@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectManifest } from "../api";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, importAssetFromUrl, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
+import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
 
 export type MediaBinProps = {
   projectId: string;
@@ -46,6 +46,8 @@ export function MediaBin({
   const [libKind, setLibKind] = useState<"video" | "image">("video");
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libLoading, setLibLoading] = useState(false);
+  const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
+  const [fontBusy, setFontBusy] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +57,22 @@ export function MediaBin({
       .catch(() => { if (!cancelled) setFonts([]); });
     return () => { cancelled = true; };
   }, [dataSource, refreshKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fontsCatalog().then((items) => { if (!cancelled) setFontCatalog(items); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (fontCatalog.length === 0) return;
+    const families = fontCatalog.map((f) => `family=${encodeURIComponent(f.family).replace(/%20/g, "+")}`).join("&");
+    const href = `https://fonts.googleapis.com/css2?${families}&display=swap`;
+    const id = "acf-font-catalog-preview";
+    let link = document.getElementById(id) as HTMLLinkElement | null;
+    if (!link) { link = document.createElement("link"); link.id = id; link.rel = "stylesheet"; document.head.appendChild(link); }
+    link.href = href;
+  }, [fontCatalog]);
 
   async function handleUpload(file: File): Promise<void> {
     if (uploading) return;
@@ -119,6 +137,25 @@ export function MediaBin({
       setActionError(errorText(err));
     } finally {
       setImportingUrl(false);
+    }
+  }
+
+  async function handleImportFontFamily(family: string): Promise<void> {
+    if (fontBusy) return;
+    setFontBusy(family); setActionError(null); setNotice(null);
+    try {
+      const resolved = await resolveFont(family);
+      const variant = resolved.variants?.[0];
+      if (!variant?.url) throw new Error(resolved.error || "Не удалось получить файл шрифта");
+      const result = await importAssetFromUrl(projectId, { url: variant.url, kind: "font", filename: variant.name || `${family}.ttf` });
+      if (result.manifest) onManifest(result.manifest);
+      setNotice(`Шрифт импортирован: ${family}`);
+      onRefresh();
+      onChanged?.();
+    } catch (err) {
+      setActionError(errorText(err));
+    } finally {
+      setFontBusy(null);
     }
   }
 
@@ -195,7 +232,14 @@ export function MediaBin({
               {track?.duration_sec ? ` · ${Math.round(track.duration_sec)} с` : ""}
             </span>
           </div>
-          <div className="editor-lrc-notice editor-spaced">Аудио-дорожка берётся из активного трека проекта. Замену/добавление внешнего аудио подключим следующим шагом.</div>
+          <div className="editor-import-box" style={{marginTop:10}}>
+            <div className="editor-section-title">Импорт аудио по URL</div>
+            <div className="editor-import-row">
+              <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (.mp3/.wav/...)" />
+              <button type="button" className="editor-chip-btn" disabled={importingUrl || !importUrl.trim()} onClick={() => void handleImportUrl()}>{importingUrl ? "..." : "Импорт"}</button>
+            </div>
+            <div className="editor-placeholder-muted" style={{fontSize:11}}>Импортирует файл в ассеты проекта. Привязка к таймлайну/замена трека — следующим шагом.</div>
+          </div>
         </div>
       )}
 
@@ -208,10 +252,16 @@ export function MediaBin({
           <div className="editor-import-box">
             <div className="editor-section-title">Импорт по URL</div>
             <div className="editor-import-row">
-              <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (видео/изображение)" />
+              <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (видео/изображение/аудио)" />
               <button type="button" className="editor-chip-btn" disabled={importingUrl || !importUrl.trim()} onClick={() => void handleImportUrl()}>{importingUrl ? "..." : "Импорт"}</button>
             </div>
-            <div className="editor-placeholder-muted" style={{fontSize:11}}>Подходит для прямых ссылок на файл (Coverr/Mixkit/Videezy: скачайте или скопируйте прямую ссылку).</div>
+            <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>Подходит для прямых ссылок на файл. Для стоков: откройте каталог, скачайте файл или скопируйте прямую ссылку.</div>
+            <div className="editor-media-actions">
+              <a className="editor-chip-btn" href="https://mixkit.co/free-stock-video/" target="_blank" rel="noreferrer">Mixkit</a>
+              <a className="editor-chip-btn" href="https://coverr.co/" target="_blank" rel="noreferrer">Coverr</a>
+              <a className="editor-chip-btn" href="https://www.videezy.com/" target="_blank" rel="noreferrer">Videezy</a>
+              <a className="editor-chip-btn" href="https://commons.wikimedia.org/wiki/Category:Videos" target="_blank" rel="noreferrer">Wikimedia</a>
+            </div>
           </div>
 
           <div className="editor-import-box">
@@ -325,9 +375,9 @@ export function MediaBin({
 
       {category === "fonts" && (
         <div className="editor-section">
-          <div className="editor-section-title">Шрифты</div>
+          <div className="editor-section-title">Шрифты проекта</div>
           {fonts.length === 0 ? (
-            <div className="editor-placeholder-card editor-placeholder-muted">Шрифты не найдены.</div>
+            <div className="editor-placeholder-card editor-placeholder-muted">В проекте пока нет импортированных шрифтов.</div>
           ) : (
             <div className="editor-footage-list">
               {families.map((family) => (
@@ -338,6 +388,32 @@ export function MediaBin({
               ))}
             </div>
           )}
+
+          <div className="editor-import-box" style={{marginTop:12}}>
+            <div className="editor-section-title">Каталог Google Fonts (превью + импорт)</div>
+            <div className="editor-lib-grid">
+              {fontCatalog.map((f) => (
+                <div key={f.family} className="editor-lib-card" style={{gridTemplateColumns:"1fr auto"}}>
+                  <div className="editor-lib-meta">
+                    <div className="editor-lib-title" style={{fontFamily: `'${f.family}', sans-serif`, fontSize:14}}>{f.family}</div>
+                    <div className="editor-lib-sub">Aa Bb Cc 0123 — Превью</div>
+                  </div>
+                  <button type="button" className="editor-chip-btn" disabled={fontBusy === f.family} onClick={() => void handleImportFontFamily(f.family)}>
+                    {fontBusy === f.family ? "..." : "Импорт"}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>Шрифт скачивается через backend и сохраняется в ассеты проекта. Для превью может потребоваться доступ к fonts.googleapis.com.</div>
+          </div>
+
+          <div className="editor-import-box">
+            <div className="editor-section-title">Импорт шрифта по URL</div>
+            <div className="editor-import-row">
+              <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (.ttf/.otf)" />
+              <button type="button" className="editor-chip-btn" disabled={importingUrl || !importUrl.trim()} onClick={() => void handleImportUrl()}>{importingUrl ? "..." : "Импорт"}</button>
+            </div>
+          </div>
         </div>
       )}
     </aside>
