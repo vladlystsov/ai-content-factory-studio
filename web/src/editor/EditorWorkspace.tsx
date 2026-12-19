@@ -1501,6 +1501,37 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       arr.splice(ti, 0, m);
                       return arr;
                     });
+                    // Persist video-track reorder in EDL when both are vtracks
+                    const fm = from.match(/^vtrack-(\d+)$/);
+                    const tm = tr.id.match(/^vtrack-(\d+)$/);
+                    if (fm && tm && bundleRef.current?.edl && trackId) {
+                      const fromIdx = parseInt(fm[1], 10);
+                      const toIdx = parseInt(tm[1], 10);
+                      const edl = bundleRef.current.edl;
+                      if (fromIdx >= 0 && toIdx >= 0 && edl.video_tracks[fromIdx] && edl.video_tracks[toIdx] && fromIdx !== toIdx) {
+                        const vts = [...edl.video_tracks];
+                        const [moved] = vts.splice(fromIdx, 1);
+                        vts.splice(toIdx, 0, moved);
+                        const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
+                        setBundle(next); bundleRef.current = next;
+                        void ds.saveEdl(trackId, expandEdlToFit(next.edl)).then(() => { setDropNotice('Порядок видео-дорожек сохранён.'); onChanged?.(); refresh(); }).catch(() => undefined);
+                      }
+                    }
+                    // Persist extra audio track reorder
+                    const fam = from.match(/^atrack-(\d+)$/);
+                    const tam = tr.id.match(/^atrack-(\d+)$/);
+                    if (fam && tam && bundleRef.current?.edl && trackId) {
+                      const fromIdx = parseInt(fam[1], 10) - 1;
+                      const toIdx = parseInt(tam[1], 10) - 1;
+                      const arr = [...(bundleRef.current.edl.audio_tracks ?? [])];
+                      if (fromIdx >= 0 && toIdx >= 0 && arr[fromIdx] && arr[toIdx] && fromIdx !== toIdx) {
+                        const [moved] = arr.splice(fromIdx, 1);
+                        arr.splice(toIdx, 0, moved);
+                        const next = { ...bundleRef.current, edl: { ...bundleRef.current.edl, audio_tracks: arr } };
+                        setBundle(next); bundleRef.current = next;
+                        void ds.saveEdl(trackId, expandEdlToFit(next.edl)).then(() => { setDropNotice('Порядок аудио-дорожек сохранён.'); onChanged?.(); refresh(); }).catch(() => undefined);
+                      }
+                    }
                   }}
                 >
                   <div className="editor-track-controls" draggable onDragStart={() => { dragTrackRef.current = tr.id; }} onDragEnd={() => { dragTrackRef.current = null; }}>
