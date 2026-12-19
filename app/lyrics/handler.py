@@ -1,15 +1,25 @@
 ﻿from __future__ import annotations
 
+import uuid
+from collections.abc import Callable
 from typing import Any
 
 from app.db.models import Project, Track, User, Workspace
+from app.drive.client import DriveClient
+from app.drive.service import DriveService
 from app.jobs.runtime import JobCancelled, JobContext, JobHandler
 from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
+from app.security.crypto import TokenCipher
 from app.tracks.service import TrackService
 
 
-def make_transcribe_lyrics_handler() -> JobHandler:
+def make_transcribe_lyrics_handler(
+    *,
+    cipher: TokenCipher,
+    oauth: Any,
+    drive_factory: Callable[[str], DriveClient],
+) -> JobHandler:
     def handle(ctx: JobContext) -> dict[str, Any]:
         payload = dict(ctx.payload or {})
         track_id = str(payload.get("track_id") or "")
@@ -33,7 +43,19 @@ def make_transcribe_lyrics_handler() -> JobHandler:
         ctx.progress("preparing", 0.05)
         ctx.check_cancelled()
 
-        projects = ProjectService(db=ctx.db, settings=ctx.settings, device_id=ctx.settings.device_id or "worker")
+        drive = DriveService(
+            db=ctx.db,
+            settings=ctx.settings,
+            cipher=cipher,
+            oauth=oauth,
+            drive_factory=drive_factory,
+        )
+        projects = ProjectService(
+            db=ctx.db,
+            settings=ctx.settings,
+            device_id=ctx.settings.device_id or f"worker-{uuid.uuid4().hex[:8]}",
+            drive=drive,
+        )
         tracks = TrackService(db=ctx.db, settings=ctx.settings, projects=projects)
         lyrics = LyricsService(settings=ctx.settings, projects=projects, tracks=tracks)
 

@@ -95,7 +95,11 @@ def create_app(
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,
             ),
-            "transcribe_lyrics": make_transcribe_lyrics_handler(),
+            "transcribe_lyrics": make_transcribe_lyrics_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
             "render_video": make_render_video_handler(
                 cipher=cipher,
                 oauth=oauth_client,
