@@ -313,6 +313,13 @@ export function QuickCreatePanel({
         <h2>Быстрый ролик</h2>
         <span className="panel-meta">короткое превью {PREVIEW_SECONDS} сек</span>
       </div>
+      <div className="quick-flow" aria-label="Шаги сборки">
+        {["Трек", "Текст", "Фон", "Стиль", "Результат"].map((label, i) => (
+          <span key={label} className={"quick-flow-step" + (videoUrl && i === 4 ? " is-done" : i === 0 ? " is-active" : "")}>
+            <span className="quick-flow-num">{i + 1}</span>{label}
+          </span>
+        ))}
+      </div>
 
       <div className="quick-upload-row">
         <label className={"btn btn-ghost btn-sm" + (uploading ? " disabled" : "")}>

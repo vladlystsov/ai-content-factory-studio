@@ -464,59 +464,62 @@ function ProjectDetailModal({
             <div className="alert alert-error">Синхронизация: {project.last_sync_error}</div>
           )}
 
-          <div className="editor-entry">
-            <div className="editor-entry-text">
-              <strong>Редактор (Pro)</strong>
-              <span>
-                CapCut-style рабочая область: LRC-студия, таймлайн с бит-сеткой, превью 9:16,
-                storyboard, стили, QA и рендер-очередь. Сейчас доступен каркас (M3–M5 в разработке).
-              </span>
-            </div>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditorOpen(true)}>
-              Открыть редактор
-            </button>
-          </div>
-
           <QuickCreatePanel projectId={project.id} onOpenEditor={() => setEditorOpen(true)} />
 
-          <div className="stat-row">
-            <div className="stat">
-              <div className="stat-label">Локально</div>
-              <div className="stat-value">{formatBytes(detail.storage.local_bytes)}</div>
-              <div className="stat-sub">{detail.local_dir}</div>
-            </div>
-            <div className="stat">
-              <div className="stat-label">В Google Drive</div>
-              <div className="stat-value">{formatBytes(detail.storage.drive_bytes)}</div>
-              <div className="stat-sub">
-                {project.drive_folder_id ? `папка ${project.drive_folder_id}` : "папка ещё не создана"}
+          <details className="details-block">
+            <summary className="details-summary">Подробнее: треки, файлы, настройки проекта</summary>
+            <div className="details-body">
+              <div className="editor-entry">
+                <div className="editor-entry-text">
+                  <strong>Редактор (Pro)</strong>
+                  <span>
+                    CapCut-style рабочая область: LRC-студия, таймлайн с бит-сеткой, превью 9:16,
+                    storyboard, стили, QA и рендер-очередь.
+                  </span>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditorOpen(true)}>
+                  Открыть редактор
+                </button>
               </div>
-            </div>
-            <div className="stat">
-              <div className="stat-label">Обновлён</div>
-              <div className="stat-value stat-value-sm">{formatDate(project.updated_at)}</div>
-              <div className="stat-sub">device: {manifest.device_id}</div>
-            </div>
-          </div>
 
-          <form className="rename-form" onSubmit={submitRename}>
-            <label className="field field-grow">
-              <span>Название проекта</span>
-              <input value={name} onChange={(event) => setName(event.target.value)} maxLength={120} />
-            </label>
-            <button type="submit" className="btn btn-ghost" disabled={!dirty || renaming}>
-              {renaming ? "Сохраняем…" : "Сохранить"}
-            </button>
-          </form>
-          {renameError && <div className="alert alert-error">{renameError}</div>}
+              <div className="stat-row">
+                <div className="stat">
+                  <div className="stat-label">Локально</div>
+                  <div className="stat-value">{formatBytes(detail.storage.local_bytes)}</div>
+                  <div className="stat-sub">{detail.local_dir}</div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">В Google Drive</div>
+                  <div className="stat-value">{formatBytes(detail.storage.drive_bytes)}</div>
+                  <div className="stat-sub">
+                    {project.drive_folder_id ? `папка ${project.drive_folder_id}` : "папка ещё не создана"}
+                  </div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">Обновлён</div>
+                  <div className="stat-value stat-value-sm">{formatDate(project.updated_at)}</div>
+                  <div className="stat-sub">device: {manifest.device_id}</div>
+                </div>
+              </div>
 
-          <TrackPanel
-            key={project.id}
-            projectId={project.id}
-            manifest={manifest}
-            onManifest={onManifest}
-            onChanged={onChanged}
-          />
+              <form className="rename-form" onSubmit={submitRename}>
+                <label className="field field-grow">
+                  <span>Название проекта</span>
+                  <input value={name} onChange={(event) => setName(event.target.value)} maxLength={120} />
+                </label>
+                <button type="submit" className="btn btn-ghost" disabled={!dirty || renaming}>
+                  {renaming ? "Сохраняем…" : "Сохранить"}
+                </button>
+              </form>
+              {renameError && <div className="alert alert-error">{renameError}</div>}
+
+              <TrackPanel
+                key={project.id}
+                projectId={project.id}
+                manifest={manifest}
+                onManifest={onManifest}
+                onChanged={onChanged}
+              />
 
           <div className="detail-columns">
             <div>
@@ -564,6 +567,8 @@ function ProjectDetailModal({
               <pre className="manifest-view">{JSON.stringify(manifest, null, 2)}</pre>
             </div>
           </div>
+            </div>
+          </details>
         </div>
         <div className="modal-foot">
           <button type="button" className="btn btn-ghost" onClick={onRefresh} disabled={busy !== null}>
