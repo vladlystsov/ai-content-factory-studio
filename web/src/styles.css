@@ -2071,3 +2071,16 @@ a.nav-item:hover {
 .quick-hints { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin: 0 0 10px; font-size:12px; color: var(--muted); }
 .link-button { background:none; border:none; padding:0; color: var(--accent); cursor:pointer; font: inherit; text-decoration: underline; }
 .link-button:hover { opacity: .85; }
+
+/* project details collapsible */
+.details-block { margin-top: 14px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255,255,255,0.02); }
+.details-summary { cursor: pointer; padding: 12px 14px; font-weight: 600; color: var(--muted); list-style: none; }
+.details-summary::-webkit-details-marker { display:none; }
+.details-summary::before { content: "▸ "; color: var(--muted-2); }
+.details-block[open] .details-summary::before { content: "▾ "; }
+.details-body { padding: 0 14px 14px; display: grid; gap: 14px; }
+.quick-flow { display:flex; gap:8px; flex-wrap:wrap; margin: 0 0 12px; }
+.quick-flow-step { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); font-size:12px; color:var(--muted); background: rgba(255,255,255,0.02); }
+.quick-flow-num { width:18px; height:18px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background: rgba(255,255,255,0.06); font-size:11px; }
+.quick-flow-step.is-active { border-color: rgba(200,245,96,0.35); color: var(--text); }
+.quick-flow-step.is-done { border-color: rgba(125,220,150,0.35); color: #9be3ae; }
