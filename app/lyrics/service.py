@@ -462,6 +462,7 @@ class LyricsService:
         track_id: str,
         provider: str | None = None,
         duration_limit_sec: float | None = None,
+        text: str | None = None,
         sync: bool = True,
     ) -> LyricsBundle:
         from app.lyrics.transcribe import TranscribeInput, get_transcriber
@@ -508,6 +509,7 @@ class LyricsService:
                 duration_sec=duration,
                 language=track.language or "ru",
                 sections=sections,
+                text=text,
             ),
             settings=self.settings,
         )

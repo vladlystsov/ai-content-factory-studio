@@ -131,13 +131,17 @@ export function validateTrackLyrics(
 
 export function transcribeTrackLyrics(
   trackId: string,
-  options?: { provider?: string; durationLimitSec?: number },
+  options?: { provider?: string; durationLimitSec?: number; text?: string },
 ): Promise<{ job: { id: string; status: string; progress: number; stage?: string | null }; job_id: string }> {
   const params = new URLSearchParams();
   if (options?.provider) params.set("provider", options.provider);
   if (options?.durationLimitSec) params.set("duration_limit_sec", String(options.durationLimitSec));
   const q = params.toString();
-  return jsonRequest(trackUrl(trackId, "/transcribe") + (q ? `?${q}` : ""), { method: "POST" });
+  return jsonRequest(trackUrl(trackId, "/transcribe") + (q ? `?${q}` : ""), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: options?.provider, duration_limit_sec: options?.durationLimitSec, text: options?.text }),
+  });
 }
 
 export function getJob(jobId: string): Promise<{ job: { id: string; status: string; progress: number; stage?: string | null; result?: any; error?: string | null } }> {
