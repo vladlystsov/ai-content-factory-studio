@@ -198,6 +198,15 @@ export function MediaBin({
               <article
                 key={item.asset_id}
                 className={`editor-footage-card${item.excluded ? " editor-footage-card-excluded" : ""}`}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(
+                    "application/x-acf-asset",
+                    JSON.stringify({ kind: "video", assetId: item.asset_id, name: item.name }),
+                  );
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                title="Перетащите на дорожку video внизу"
               >
                 <div className="editor-footage-thumb-wrap">
                   {item.stream_url ? (
