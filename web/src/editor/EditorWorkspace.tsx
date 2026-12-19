@@ -152,6 +152,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [proxyBusy, setProxyBusy] = useState(false);
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<"timeline" | "render">("timeline");
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -216,8 +217,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const currentSegment = segments.find((s) => playhead >= s.timeline_start && playhead < s.timeline_end);
   const currentProxyUrl = currentSegment && preview ? preview.proxy_urls[currentSegment.asset_id] : undefined;
   const currentSource = currentSegment ? footage.find((it) => it.asset_id === currentSegment.asset_id)?.stream_url : undefined;
-  const previewVideoUrl = currentProxyUrl ?? currentSource ?? "";
+  const timelineVideoUrl = currentProxyUrl ?? currentSource ?? "";
   const audioUrl = preview?.audio_url ?? "";
+  const renderedVideoUrl = renderQueue.selectedJob && renderQueue.selectedJob.status === "done"
+    ? ds.renderFileUrl(renderQueue.selectedJob.id, renderQueue.selectedVariant || 1)
+    : "";
+  const previewVideoUrl = (previewMode === "render" && renderedVideoUrl) ? renderedVideoUrl : timelineVideoUrl;
 
   const segmentOffset = (seg: typeof currentSegment, abs: number) => {
     if (!seg) return 0;
@@ -249,12 +254,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
-    const muted = tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio"));
+    const useSeparateAudio = !(previewMode === "render" && renderedVideoUrl);
+    const muted = !useSeparateAudio || tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio"));
     a.muted = muted;
+    if (!useSeparateAudio) { a.pause(); return; }
     if (Math.abs(a.currentTime - playhead) > 0.35) {
       try { a.currentTime = clamp(playhead, 0, duration); } catch { /* ignore */ }
     }
-  }, [playhead, tracks, items, duration]);
+  }, [playhead, tracks, items, duration, previewMode, renderedVideoUrl]);
 
   // Playback sync (single source of truth = video element when present)
   useEffect(() => {
@@ -267,7 +274,15 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   // when segment/source changes, seek to correct in-point
   useEffect(() => {
     const v = videoRef.current;
-    if (!v || !currentSegment) return;
+    if (!v) return;
+    if (previewMode === "render" && renderedVideoUrl) {
+      if (Math.abs(v.currentTime - playhead) > 0.35) {
+        try { v.currentTime = clamp(playhead, 0, duration); } catch { /* ignore */ }
+      }
+      if (playing) void v.play().catch(() => undefined);
+      return;
+    }
+    if (!currentSegment) return;
     const want = segmentOffset(currentSegment, playhead);
     const sync = () => {
       try {
@@ -277,12 +292,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     };
     if (v.readyState >= 1) sync();
     else v.addEventListener("loadedmetadata", sync, { once: true });
-  }, [previewVideoUrl, currentSegment?.asset_id, currentSegment?.timeline_start]);
+  }, [previewVideoUrl, currentSegment?.asset_id, currentSegment?.timeline_start, previewMode, renderedVideoUrl]);
 
 
 
   useEffect(() => {
     if (!playing) return;
+    if (previewMode === "render" && renderedVideoUrl) return;
     // fallback timer for gaps / audio-only playback
     if (previewVideoUrl && currentSegment) return;
     playTimer.current = window.setInterval(() => {
@@ -297,7 +313,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const onVideoTime = () => {
     const v = videoRef.current;
-    if (!v || !currentSegment) return;
+    if (!v) return;
+    if (previewMode === "render" && renderedVideoUrl) {
+      setPlayhead(clamp(v.currentTime || 0, 0, duration));
+      return;
+    }
+    if (!currentSegment) return;
     const local = (v.currentTime || 0) - (currentSegment.in ?? 0);
     const abs = currentSegment.timeline_start + Math.max(0, local);
     if (abs >= currentSegment.timeline_end - 0.05) {
@@ -311,6 +332,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   };
 
   const onVideoEnded = () => {
+    if (previewMode === "render" && renderedVideoUrl) {
+      setPlaying(false);
+      setPlayhead(duration);
+      return;
+    }
     const nextSeg = segments.find((s) => s.timeline_start >= (currentSegment?.timeline_end ?? playhead) - 0.02);
     if (nextSeg) { setPlayhead(nextSeg.timeline_start + 0.01); return; }
     setPlaying(false);
@@ -321,8 +347,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const next = clamp(sec, 0, duration);
     setPlayhead(next);
     const v = videoRef.current;
+    if (!v) return;
+    if (previewMode === "render" && renderedVideoUrl) {
+      try { v.currentTime = next; } catch { /* ignore */ }
+      return;
+    }
     const seg = segments.find((s) => next >= s.timeline_start && next < s.timeline_end);
-    if (v && seg) {
+    if (seg) {
       const want = (seg.in ?? 0) + Math.max(0, next - seg.timeline_start);
       try { v.currentTime = Math.max(0, want); } catch { /* ignore */ }
     }
@@ -657,6 +688,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <div className="editor-time">{fmtTime(playhead)} / {fmtTime(duration)}</div>
             <input className="editor-seek" type="range" min={0} max={duration} step={0.01} value={Math.min(playhead, duration)} onChange={(e) => seekTo(Number(e.target.value))} />
             <button type="button" className={"btn btn-ghost btn-sm" + (proxyBusy ? " disabled" : "")} disabled={!trackId || proxyBusy || resolvingTrack} onClick={() => void handleBuildProxy()}>{proxyBusy ? "..." : "Proxy 540p"}</button>
+            {renderedVideoUrl && (
+              <button type="button" className={"btn btn-ghost btn-sm" + (previewMode === "render" ? " editor-tab-active" : "")} onClick={() => setPreviewMode((m) => m === "render" ? "timeline" : "render")}>
+                {previewMode === "render" ? "Рендер ✓" : "Показать рендер"}
+              </button>
+            )}
             {audioUrl && <span className="editor-audio-note" title={audioUrl}>🔊</span>}
           </div>
           {proxyNotice && <div className="editor-lrc-notice">{proxyNotice}</div>}
