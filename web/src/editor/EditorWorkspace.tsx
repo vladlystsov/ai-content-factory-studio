@@ -68,6 +68,16 @@ function fmtTime(sec: number): string {
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
+function snapValue(v: number, points: number[], threshold: number): number {
+  let best = v;
+  let bestDist = threshold;
+  for (const p of points) {
+    const d = Math.abs(p - v);
+    if (d <= bestDist) { best = p; bestDist = d; }
+  }
+  return best;
+}
+
 function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; outSec: number }) {
   const [shots, setShots] = useState<string[]>([]);
   useEffect(() => {
@@ -153,6 +163,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<"timeline" | "render">("timeline");
+  const [snapEnabled, setSnapEnabled] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -499,6 +510,18 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
+  const getSnapPoints = (excludeId?: string): number[] => {
+    if (!snapEnabled) return [];
+    const pts: number[] = [0, playhead, duration];
+    for (const it of items) {
+      if (it.id === excludeId) continue;
+      pts.push(it.start, it.end);
+    }
+    // light grid
+    for (let t = 0; t <= duration; t += 1) pts.push(t);
+    return pts;
+  };
+
   const updateVideoSegmentLocal = (itemId: string, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
     setBundle((prev) => {
       if (!prev) return prev;
@@ -509,16 +532,22 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const origStart = dragItemRef.current?.origStart ?? seg.timeline_start;
       const origEnd = dragItemRef.current?.origEnd ?? seg.timeline_end;
       const minDur = 0.2;
+      const threshold = 10 / Math.max(10, zoom);
+      const pts = getSnapPoints(itemId);
       let ns = origStart;
       let ne = origEnd;
       if (mode === "move") {
         const len = origEnd - origStart;
         ns = clamp(origStart + dxSec, 0, Math.max(0, duration - len));
+        ns = snapValue(ns, pts, threshold);
+        if (Math.abs((ns + len) - snapValue(ns + len, pts, threshold)) < Math.abs(ns - snapValue(ns, pts, threshold))) {
+          ns = clamp(snapValue(ns + len, pts, threshold) - len, 0, Math.max(0, duration - len));
+        }
         ne = ns + len;
       } else if (mode === "resize-l") {
-        ns = clamp(origStart + dxSec, 0, ne - minDur);
+        ns = snapValue(clamp(origStart + dxSec, 0, ne - minDur), pts, threshold);
       } else if (mode === "resize-r") {
-        ne = clamp(origEnd + dxSec, ns + minDur, duration);
+        ne = snapValue(clamp(origEnd + dxSec, ns + minDur, duration), pts, threshold);
       }
       const newSeg = { ...seg, timeline_start: ns, timeline_end: ne };
       if (mode === "resize-r") {
@@ -549,9 +578,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         if (!cur) return prev;
         let ns = drag.origStart;
         let ne = drag.origEnd;
-        if (drag.mode === "move") { const len = drag.origEnd - drag.origStart; ns = clamp(drag.origStart + dxSec, 0, Math.max(0, duration - len)); ne = ns + len; }
-        if (drag.mode === "resize-l") { ns = clamp(drag.origStart + dxSec, 0, ne - 0.2); }
-        if (drag.mode === "resize-r") { ne = clamp(drag.origEnd + dxSec, ns + 0.2, duration); }
+        const threshold = 10 / Math.max(10, zoom);
+        const pts = getSnapPoints(drag.id);
+        if (drag.mode === "move") { const len = drag.origEnd - drag.origStart; ns = clamp(drag.origStart + dxSec, 0, Math.max(0, duration - len)); ns = snapValue(ns, pts, threshold); ne = ns + len; }
+        if (drag.mode === "resize-l") { ns = snapValue(clamp(drag.origStart + dxSec, 0, ne - 0.2), pts, threshold); }
+        if (drag.mode === "resize-r") { ne = snapValue(clamp(drag.origEnd + dxSec, ns + 0.2, duration), pts, threshold); }
         evs[idx] = { ...cur, start: ns, end: ne };
         return { ...prev, subtitle_events: evs };
       });
@@ -611,6 +642,65 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       }
     }
   };
+
+  const deleteSelectedItem = async () => {
+    if (!selectedItem) return;
+    if (selectedItem.kind === "video" && bundle?.edl && trackId) {
+      const segIndex = parseInt(selectedItem.id.split("-")[1] || "-1", 10);
+      const vt = bundle.edl.video_tracks?.[0];
+      if (!vt || !vt.segments[segIndex]) return;
+      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: [{ ...vt, segments: vt.segments.filter((_, i) => i !== segIndex) }] } };
+      setBundle(next); bundleRef.current = next;
+      setSelectedItemId(null);
+      try { await ds.saveEdl(trackId, next.edl); setDropNotice("Видео-сегмент удалён."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    if (selectedItem.kind === "subtitle") {
+      const idx = selectedItem.subtitleIndex;
+      if (idx == null) return;
+      setPreview((prev) => {
+        if (!prev) return prev;
+        const evs = [...(prev.subtitle_events ?? [])];
+        evs.splice(idx, 1);
+        return { ...prev, subtitle_events: evs };
+      });
+      setSelectedItemId(null);
+      setDropNotice("Субтитр удалён из превью (в лирике останется до ручного редактирования).");
+      return;
+    }
+    setDropNotice("Этот элемент нельзя удалить (пока).");
+  };
+
+  const splitSelectedAtPlayhead = async () => {
+    if (!selectedItem || selectedItem.kind !== "video" || !bundle?.edl || !trackId) return;
+    const segIndex = parseInt(selectedItem.id.split("-")[1] || "-1", 10);
+    const vt = bundle.edl.video_tracks?.[0];
+    const seg = vt?.segments?.[segIndex];
+    if (!vt || !seg) return;
+    const t = clamp(playhead, seg.timeline_start + 0.1, seg.timeline_end - 0.1);
+    if (t <= seg.timeline_start + 0.05 || t >= seg.timeline_end - 0.05) { setDropNotice("Переместите playhead внутрь клипа для разреза."); return; }
+    const leftDur = t - seg.timeline_start;
+    const left = { ...seg, timeline_end: t, out: (seg.in ?? 0) + leftDur };
+    const right = { ...seg, timeline_start: t, in: (seg.in ?? 0) + leftDur };
+    const segmentsNext = [...vt.segments];
+    segmentsNext.splice(segIndex, 1, left, right);
+    const next = { ...bundle, edl: { ...bundle.edl, video_tracks: [{ ...vt, segments: segmentsNext }] } };
+    setBundle(next); bundleRef.current = next;
+    try { await ds.saveEdl(trackId, next.edl); setDropNotice("Клип разрезан."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedItem) {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select") return;
+        e.preventDefault();
+        void deleteSelectedItem();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedItem, bundle, trackId]);
 
   const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
 
@@ -804,6 +894,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <label className="editor-zoom-label">Масштаб
               <input type="range" min={30} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
             </label>
+            <button type="button" className={"btn btn-ghost btn-sm" + (snapEnabled ? " editor-tab-active" : "")} onClick={() => setSnapEnabled((v) => !v)}>Snap {snapEnabled ? "ON" : "OFF"}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={addTrack}>+ Дорожка</button>
           </div>
         </div>
