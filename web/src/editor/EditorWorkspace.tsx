@@ -32,6 +32,8 @@ type TimelineItem = {
   label: string;
   assetId?: string;
   subtitleIndex?: number;
+  videoTrackIndex?: number;
+  videoSegmentIndex?: number;
   payload?: Record<string, unknown>;
 };
 
@@ -221,9 +223,46 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const duration = Math.max(0.1, bundle?.edl.duration_sec ?? manifest.track?.duration_sec ?? 12);
   const events = preview?.subtitle_events ?? [];
-  const segments = bundle?.edl.video_tracks[0]?.segments ?? [];
+  const videoTracks = bundle?.edl.video_tracks ?? [];
+  const segments = videoTracks[0]?.segments ?? [];
   const style: SubtitleStyle = selectedPreset?.config ?? DEFAULT_STYLE;
   const [width, height] = manifest.settings.resolution;
+
+  // Sync UI tracks with real EDL tracks (preserve mute/hidden state)
+  useEffect(() => {
+    const edl = bundle?.edl;
+    if (!edl) return;
+    setTracks((prev) => {
+      const prevById = new Map(prev.map((t) => [t.id, t]));
+      const next: TimelineTrack[] = [];
+      const vts = edl.video_tracks ?? [];
+      for (let i = 0; i < vts.length; i++) {
+        const id = `vtrack-${i}`;
+        const old = prevById.get(id);
+        next.push({ id, name: vts[i].name || `Видео ${i + 1}`, muted: old?.muted ?? false, hidden: old?.hidden ?? false });
+      }
+      if (next.length === 0) next.push({ id: "vtrack-0", name: "Видео 1", muted: prevById.get("vtrack-0")?.muted ?? false, hidden: prevById.get("vtrack-0")?.hidden ?? false });
+      const aId = "atrack-main";
+      const aOld = prevById.get(aId) ?? prevById.get("t-audio");
+      next.push({ id: aId, name: "Аудио 1", muted: aOld?.muted ?? false, hidden: aOld?.hidden ?? false });
+      const extraAudio = edl.audio_tracks ?? [];
+      for (let i = 0; i < extraAudio.length; i++) {
+        const id = `atrack-${i + 1}`;
+        const old = prevById.get(id);
+        next.push({ id, name: `Аудио ${i + 2}`, muted: old?.muted ?? false, hidden: old?.hidden ?? false });
+      }
+      const sId = "strack-0";
+      const sOld = prevById.get(sId) ?? prevById.get("t-subs");
+      next.push({ id: sId, name: "Субтитры 1", muted: sOld?.muted ?? false, hidden: sOld?.hidden ?? false });
+      for (const t of prev) {
+        if (!next.some((n) => n.id === t.id) && !["t-video","t-audio","t-subs"].includes(t.id) && !t.id.startsWith("vtrack-") && !t.id.startsWith("atrack-") && !t.id.startsWith("strack-")) {
+          next.push(t);
+        }
+      }
+      const same = prev.length === next.length && prev.every((t, i) => t.id === next[i].id && t.name === next[i].name && t.muted === next[i].muted && t.hidden === next[i].hidden);
+      return same ? prev : next;
+    });
+  }, [bundle?.edl?.video_tracks?.length, bundle?.edl?.audio_tracks?.length, bundle?.edl?.edl_id]);
 
   const currentSegment = segments.find((s) => playhead >= s.timeline_start && playhead < s.timeline_end);
   const currentProxyUrl = currentSegment && preview ? preview.proxy_urls[currentSegment.asset_id] : undefined;
@@ -244,21 +283,33 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   // Build timeline items
   const items: TimelineItem[] = useMemo(() => {
     const out: TimelineItem[] = [];
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      const id = `v-${i}-${seg.asset_id}`;
-      out.push({ id, kind: "video", trackId: itemTrackMap[id] ?? "t-video", start: seg.timeline_start, end: seg.timeline_end, label: footage.find(f => f.asset_id === seg.asset_id)?.name ?? `Клип ${i + 1}`, assetId: seg.asset_id });
+    for (let ti = 0; ti < videoTracks.length; ti++) {
+      const track = videoTracks[ti];
+      const trackId = `vtrack-${ti}`;
+      for (let i = 0; i < (track.segments ?? []).length; i++) {
+        const seg = track.segments[i];
+        const id = `v-${ti}-${i}-${seg.asset_id}`;
+        const mapped = itemTrackMap[id];
+        out.push({ id, kind: "video", trackId: mapped ?? trackId, start: seg.timeline_start, end: seg.timeline_end, label: footage.find(f => f.asset_id === seg.asset_id)?.name ?? `Клип ${i + 1}`, assetId: seg.asset_id, videoTrackIndex: ti, videoSegmentIndex: i });
+      }
     }
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       const id = `s-${i}`;
-      out.push({ id, kind: "subtitle", trackId: itemTrackMap[id] ?? "t-subs", start: ev.start, end: ev.end, label: ev.text || "(пусто)", subtitleIndex: i });
+      out.push({ id, kind: "subtitle", trackId: itemTrackMap[id] ?? "strack-0", start: ev.start, end: ev.end, label: ev.text || "(пусто)", subtitleIndex: i });
     }
     if (audioUrl) {
-      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "t-audio", start: 0, end: duration, label: manifest.track?.title || "Аудио" });
+      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "atrack-main", start: 0, end: duration, label: manifest.track?.title || "Аудио" });
+    }
+    const extraAudio = bundle?.edl?.audio_tracks ?? [];
+    for (let i = 0; i < extraAudio.length; i++) {
+      const at = extraAudio[i];
+      const tStart = at.timeline_start ?? 0;
+      const tEnd = at.timeline_end ?? Math.max(tStart, (at.out - at.in) + tStart);
+      out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}` });
     }
     return out;
-  }, [segments, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title]);
+  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks]);
 
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
 
@@ -383,9 +434,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     finally { setProxyBusy(false); }
   }
 
-  const addTrack = () => {
-    const n = tracks.length + 1;
-    setTracks((prev) => [...prev, { id: `t-${Date.now()}-${n}`, name: `Дорожка ${n}`, muted: false, hidden: false }]);
+  const addTrack = async () => {
+    if (!bundle || !trackId) {
+      const n = tracks.length + 1;
+      setTracks((prev) => [...prev, { id: `t-${Date.now()}-${n}`, name: `Дорожка ${n}`, muted: false, hidden: false }]);
+      return;
+    }
+    const nextTracks = [...(bundle.edl.video_tracks ?? [])];
+    nextTracks.push({ name: `Видео ${nextTracks.length + 1}`, segments: [] });
+    const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
+    setBundle(next); bundleRef.current = next;
+    try {
+      await ds.saveEdl(trackId, next.edl);
+      setDropNotice("Добавлена видео-дорожка (overlay) в EDL.");
+      onChanged?.();
+    } catch (err) {
+      setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
+    }
   };
   const toggleMute = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, muted: !t.muted } : t));
   const toggleHide = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, hidden: !t.hidden } : t));
@@ -417,9 +482,37 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
     if (itemRaw) {
       try {
-        const payload = JSON.parse(itemRaw) as { id: string; kind: string };
-        setItemTrackMap((m) => ({ ...m, [payload.id]: trackLaneId }));
-        setDropNotice(`Элемент перемещён на дорожку.`);
+        const payload = JSON.parse(itemRaw) as { id?: string; kind?: string; videoTrackIndex?: number; videoSegmentIndex?: number };
+        if (payload.id && payload.kind === "video" && bundle && trackId) {
+          const srcTi = payload.videoTrackIndex;
+          const segIdx = payload.videoSegmentIndex;
+          const dstMatch = trackLaneId.match(/^vtrack-(\d+)$/);
+          if (srcTi != null && segIdx != null && dstMatch) {
+            const dstTi = parseInt(dstMatch[1], 10);
+            if (srcTi === dstTi) { return; }
+            if (srcTi === 0 || dstTi === 0) {
+              setDropNotice("Базовую видео-дорожку (main) нельзя переносить сегментами между дорожками: она должна покрывать весь таймлайн. Используйте overlay-дорожки (Видео 2+).");
+              return;
+            }
+            const edl = bundleRef.current?.edl ?? bundle.edl;
+            const srcTrack = edl.video_tracks[srcTi];
+            const dstTrack = edl.video_tracks[dstTi];
+            const seg = srcTrack?.segments?.[segIdx];
+            if (!srcTrack || !dstTrack || !seg) return;
+            const overlaps = dstTrack.segments.some((ss) => seg.timeline_start < ss.timeline_end - 1e-6 && seg.timeline_end > ss.timeline_start + 1e-6);
+            if (overlaps) { setDropNotice("Нельзя перенести: сегмент пересекается с сегментом на целевой дорожке."); return; }
+            const nextTracks = [...edl.video_tracks];
+            nextTracks[srcTi] = { ...srcTrack, segments: srcTrack.segments.filter((_, i) => i !== segIdx) };
+            nextTracks[dstTi] = { ...dstTrack, segments: [...dstTrack.segments, seg].sort((a,b)=>a.timeline_start-b.timeline_start) };
+            const next = { ...(bundleRef.current ?? bundle), edl: { ...edl, video_tracks: nextTracks } };
+            setBundle(next); bundleRef.current = next;
+            try { await ds.saveEdl(trackId, next.edl); setDropNotice("Сегмент перенесён между видео-дорожками EDL."); onChanged?.(); }
+            catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+            return;
+          }
+        }
+        if (payload.id) setItemTrackMap((m) => ({ ...m, [payload.id as string]: trackLaneId }));
+        setDropNotice("Элемент перемещён на дорожку.");
       } catch { /* ignore */ }
       return;
     }
@@ -522,18 +615,19 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     return pts;
   };
 
-  const updateVideoSegmentLocal = (itemId: string, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
+  const updateVideoSegmentLocal = (item: TimelineItem, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
     setBundle((prev) => {
       if (!prev) return prev;
-      const segIndex = parseInt(itemId.split("-")[1] || "-1", 10);
-      const vt = prev.edl.video_tracks?.[0];
+      const ti = item.videoTrackIndex ?? 0;
+      const segIndex = item.videoSegmentIndex ?? -1;
+      const vt = prev.edl.video_tracks?.[ti];
       if (!vt || !vt.segments[segIndex]) return prev;
       const seg = vt.segments[segIndex];
       const origStart = dragItemRef.current?.origStart ?? seg.timeline_start;
       const origEnd = dragItemRef.current?.origEnd ?? seg.timeline_end;
       const minDur = 0.2;
       const threshold = 10 / Math.max(10, zoom);
-      const pts = getSnapPoints(itemId);
+      const pts = getSnapPoints(item.id);
       let ns = origStart;
       let ne = origEnd;
       if (mode === "move") {
@@ -561,7 +655,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       }
       const segmentsNext = [...vt.segments];
       segmentsNext[segIndex] = newSeg;
-      return { ...prev, edl: { ...prev.edl, video_tracks: [{ ...vt, segments: segmentsNext }] } };
+      const videoTracksNext = [...prev.edl.video_tracks];
+      videoTracksNext[ti] = { ...vt, segments: segmentsNext };
+      return { ...prev, edl: { ...prev.edl, video_tracks: videoTracksNext } };
     });
   };
 
@@ -587,7 +683,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         return { ...prev, subtitle_events: evs };
       });
     } else if (drag.kind === "video") {
-      updateVideoSegmentLocal(drag.id, drag.mode, dxSec);
+      const it = items.find((x) => x.id === drag.id);
+      if (it) updateVideoSegmentLocal(it, drag.mode, dxSec);
     }
   };
 
@@ -646,10 +743,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const deleteSelectedItem = async () => {
     if (!selectedItem) return;
     if (selectedItem.kind === "video" && bundle?.edl && trackId) {
-      const segIndex = parseInt(selectedItem.id.split("-")[1] || "-1", 10);
-      const vt = bundle.edl.video_tracks?.[0];
-      if (!vt || !vt.segments[segIndex]) return;
-      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: [{ ...vt, segments: vt.segments.filter((_, i) => i !== segIndex) }] } };
+      const ti = selectedItem.videoTrackIndex ?? 0;
+      const segIndex = selectedItem.videoSegmentIndex ?? -1;
+      const vt = bundle.edl.video_tracks?.[ti];
+      if (!vt || segIndex < 0 || !vt.segments[segIndex]) return;
+      const nextTracks = [...bundle.edl.video_tracks];
+      nextTracks[ti] = { ...vt, segments: vt.segments.filter((_, i) => i !== segIndex) };
+      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
       setBundle(next); bundleRef.current = next;
       setSelectedItemId(null);
       try { await ds.saveEdl(trackId, next.edl); setDropNotice("Видео-сегмент удалён."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -738,8 +838,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const splitSelectedAtPlayhead = async () => {
     if (!selectedItem || selectedItem.kind !== "video" || !bundle?.edl || !trackId) return;
-    const segIndex = parseInt(selectedItem.id.split("-")[1] || "-1", 10);
-    const vt = bundle.edl.video_tracks?.[0];
+    const ti = selectedItem.videoTrackIndex ?? 0;
+    const segIndex = selectedItem.videoSegmentIndex ?? -1;
+    const vt = bundle.edl.video_tracks?.[ti];
     const seg = vt?.segments?.[segIndex];
     if (!vt || !seg) return;
     const t = clamp(playhead, seg.timeline_start + 0.1, seg.timeline_end - 0.1);
@@ -749,7 +850,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const right = { ...seg, timeline_start: t, in: (seg.in ?? 0) + leftDur };
     const segmentsNext = [...vt.segments];
     segmentsNext.splice(segIndex, 1, left, right);
-    const next = { ...bundle, edl: { ...bundle.edl, video_tracks: [{ ...vt, segments: segmentsNext }] } };
+    const nextTracks = [...bundle.edl.video_tracks];
+    nextTracks[ti] = { ...vt, segments: segmentsNext };
+    const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
     setBundle(next); bundleRef.current = next;
     try { await ds.saveEdl(trackId, next.edl); setDropNotice("Клип разрезан."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
   };
@@ -963,7 +1066,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={addTrack}>+ Дорожка</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Видео-дорожка</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+              if (!bundle || !trackId) return;
+              const nextAudio = [...(bundle.edl.audio_tracks ?? []), { asset_id: bundle.edl.audio.asset_id, in: 0, out: Math.min(5, bundle.edl.duration_sec), timeline_start: 0, timeline_end: Math.min(5, bundle.edl.duration_sec), fade_in: 0, fade_out: 0, loudness_lufs: -14 }];
+              const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: nextAudio } };
+              setBundle(next); bundleRef.current = next;
+              void ds.saveEdl(trackId, next.edl).then(() => { setDropNotice("Добавлена аудио-дорожка в EDL (skeleton)."); onChanged?.(); }).catch((err) => setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"));
+            }}>+ Аудио-дорожка</button>
           </div>
         </div>
         <div className="editor-timeline-scroll">
@@ -1011,7 +1121,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           title={it.label}
                           draggable
                           onDragStart={(e) => {
-                            e.dataTransfer.setData("application/x-acf-item", JSON.stringify({ id: it.id, kind: it.kind }));
+                            e.dataTransfer.setData("application/x-acf-item", JSON.stringify({ id: it.id, kind: it.kind, videoTrackIndex: it.videoTrackIndex, videoSegmentIndex: it.videoSegmentIndex }));
                             if (it.kind === "subtitle" && it.subtitleIndex != null) {
                               e.dataTransfer.setData("application/x-acf-sub", JSON.stringify({ id: it.id, index: it.subtitleIndex, start: it.start, end: it.end, text: it.label }));
                             }

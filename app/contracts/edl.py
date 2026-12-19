@@ -22,6 +22,8 @@ class AudioTrack(ACFModel):
     asset_id: str
     in_sec: float = Field(alias="in", ge=0)
     out_sec: float = Field(alias="out", gt=0)
+    timeline_start: float = Field(default=0.0, ge=0)
+    timeline_end: float | None = Field(default=None, gt=0)
     fade_in: float = Field(default=0.2, ge=0)
     fade_out: float = Field(default=0.5, ge=0)
     loudness_lufs: float = Field(default=-14.0, ge=-70, le=0)
@@ -30,6 +32,8 @@ class AudioTrack(ACFModel):
     def _validate_range(self) -> AudioTrack:
         if self.out_sec <= self.in_sec:
             raise ValueError("audio out must be greater than in")
+        if self.timeline_end is not None and self.timeline_end <= self.timeline_start:
+            raise ValueError("audio timeline_end must be greater than timeline_start")
         return self
 
 
@@ -98,6 +102,7 @@ class EditDecisionList(ACFModel):
     duration_sec: float = Field(gt=0)
     fragment: Fragment
     audio: AudioTrack
+    audio_tracks: list[AudioTrack] = Field(default_factory=list)
     video_tracks: list[VideoTrack] = Field(min_length=1)
     subtitles: Subtitles = Field(default_factory=Subtitles)
     overlays: list[dict] = Field(default_factory=list)
@@ -131,6 +136,10 @@ class EditDecisionList(ACFModel):
             raise ValueError("main video track must start at 0")
         if abs(last.timeline_end - self.duration_sec) > 0.01:
             raise ValueError("main video track must cover the whole EDL duration")
+
+        for audio_track in self.audio_tracks:
+            if audio_track.out_sec > self.duration_sec + 0.01:
+                raise ValueError("audio track exceeds EDL duration")
 
         self._validate_subtitles()
         return self
