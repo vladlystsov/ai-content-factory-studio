@@ -597,12 +597,19 @@ class FootageService:
 
         sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
         stat = out_path.stat()
+        try:
+            workspace_rel = out_path.resolve().relative_to(self.settings.workspace_root.resolve()).as_posix()
+        except Exception:
+            workspace_rel = out_path.as_posix()
         existing = self.db.scalar(
             select(Asset).where(Asset.project_id == project.id, Asset.sha256 == sha)
         )
         if existing is None:
             existing = self.db.scalar(
-                select(Asset).where(Asset.project_id == project.id, Asset.local_path == rel.as_posix())
+                select(Asset).where(
+                    Asset.project_id == project.id,
+                    Asset.local_path.in_([workspace_rel, rel.as_posix()]),
+                )
             )
         if existing is None:
             asset = Asset(
@@ -613,7 +620,7 @@ class FootageService:
                 mime="video/mp4",
                 size_bytes=stat.st_size,
                 sha256=sha,
-                local_path=rel.as_posix(),
+                local_path=workspace_rel,
                 drive_file_id=None,
                 duration_sec=safe_dur,
                 width=width,
@@ -629,7 +636,11 @@ class FootageService:
             existing.width = width
             existing.height = height
             existing.fps = 30.0
-            existing.local_path = rel.as_posix()
+            existing.local_path = workspace_rel
+            existing.size_bytes = stat.st_size
+            existing.sha256 = sha
+            if not existing.mime:
+                existing.mime = "video/mp4"
             self.db.add(existing)
             self.db.flush()
 
