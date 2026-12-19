@@ -449,3 +449,32 @@ def test_lyrics_returns_404_when_file_was_deleted_and_handles_inactive_track(tmp
         assert active.status_code == 200, active.text
         assert active.json()["manifest"]["lyrics"]["path"] == f"lyrics/{second['id']}/lyrics.json"
         assert _manifest(client, project_id)["lyrics"]["document_id"] == "l1"
+
+
+def test_generate_lyrics_draft_when_missing(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    with fake_client(workspace, jobs_inline=True) as (client, _oauth, _drive):
+        _user_id, project_id = _login_and_project(client)
+        track = _create_track(client, project_id, title="Draft Track")
+        track_id = track["id"]
+
+        # No lyrics yet -> generate should create a draft (not 500).
+        generated = client.post(f"/api/tracks/{track_id}/lyrics/generate?duration_limit_sec=20")
+        assert generated.status_code == 200, generated.text
+        body = generated.json()
+        lyrics = body["lyrics"]
+        assert lyrics["track_id"] == track_id
+        assert lyrics["source"] == "imported"
+        assert len(lyrics["lines"]) >= 1
+        assert lyrics["version"] == 1
+        assert body["manifest"]["lyrics"]["version"] == 1
+        # lines should be within requested window
+        assert all(line["start_ms"] >= 0 for line in lyrics["lines"])
+        assert all(line["end_ms"] <= 20_000 + 500 for line in lyrics["lines"])
+        assert all(line["end_ms"] > line["start_ms"] for line in lyrics["lines"])
+
+        # Second call returns existing draft (no duplicate/bump by generate).
+        again = client.post(f"/api/tracks/{track_id}/lyrics/generate?duration_limit_sec=20")
+        assert again.status_code == 200, again.text
+        assert again.json()["lyrics"]["document_id"] == lyrics["document_id"]
+        assert again.json()["lyrics"]["version"] == 1
