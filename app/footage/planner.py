@@ -318,42 +318,56 @@ def plan_edl(options: PlanOptions) -> PlanResult:
 
 
 def compile_edl(edl: EditDecisionList) -> dict[str, Any]:
-    """Convert an EDL to exact frame boundaries for preview/render hand-off."""
+    """Convert an EDL to exact frame boundaries for preview/render hand-off.
+
+    Gaps in the main track are filled with synthetic black segments so the
+    compiled/render manifest remains contiguous and full-duration.
+    """
     fps = edl.fps
     total_frames = max(1, round(edl.duration_sec * fps))
     compiled_segments: list[dict[str, Any]] = []
-    cuts_frames: list[int] = []
+    cuts_frames: list[int] = [0]
     expected_start = 0
-    for index, segment in enumerate(edl.video_tracks[0].segments, start=1):
-        start_frame = round(segment.timeline_start * fps)
-        end_frame = round(segment.timeline_end * fps)
-        if start_frame != expected_start:
-            raise EdlValidationError(
-                "Сегменты EDL должны идти без разрывов и пересечений на сетке кадров"
-            )
+
+    def _append(asset_id: str, in_sec: float, out_sec: float, speed: float, start_frame: int, end_frame: int) -> None:
         if end_frame <= start_frame:
-            raise EdlValidationError("Сегмент EDL короче одного кадра")
-        if end_frame > total_frames:
-            raise EdlValidationError("Сегмент EDL выходит за длительность")
-        if index == 1:
-            cuts_frames.append(0)
-        cuts_frames.append(end_frame)
+            return
         compiled_segments.append(
             {
-                "index": index,
-                "asset_id": segment.asset_id,
-                "in_sec": segment.in_sec,
-                "out_sec": segment.out_sec,
-                "speed": segment.speed,
+                "index": len(compiled_segments) + 1,
+                "asset_id": asset_id,
+                "in_sec": float(in_sec),
+                "out_sec": float(out_sec),
+                "speed": float(speed),
                 "frames": end_frame - start_frame,
                 "timeline_start_frame": start_frame,
                 "timeline_end_frame": end_frame,
             }
         )
+        cuts_frames.append(end_frame)
+
+    for segment in edl.video_tracks[0].segments:
+        start_frame = round(segment.timeline_start * fps)
+        end_frame = round(segment.timeline_end * fps)
+        if start_frame < expected_start or end_frame <= start_frame:
+            raise EdlValidationError("Сегменты EDL должны быть отсортированы и без пересечений")
+        if end_frame > total_frames:
+            raise EdlValidationError("Сегмент EDL выходит за длительность")
+        if start_frame > expected_start:
+            gap_sec = (start_frame - expected_start) / fps
+            _append("__gap_black__", 0.0, gap_sec, 1.0, expected_start, start_frame)
+        _append(segment.asset_id, segment.in_sec, segment.out_sec, segment.speed, start_frame, end_frame)
         expected_start = end_frame
 
-    if expected_start != total_frames:
-        raise EdlValidationError("Сегменты EDL не покрывают всю длительность")
+    if expected_start < total_frames:
+        gap_sec = (total_frames - expected_start) / fps
+        _append("__gap_black__", 0.0, gap_sec, 1.0, expected_start, total_frames)
+
+    if not compiled_segments:
+        _append("__gap_black__", 0.0, total_frames / fps, 1.0, 0, total_frames)
+
+    if len(cuts_frames) == 1:
+        cuts_frames.append(total_frames)
     return {
         "fps": fps,
         "duration_frames": total_frames,
