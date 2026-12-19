@@ -1982,3 +1982,9 @@
 .editor-chip-btn { padding:4px 7px; font-size:10px; border-radius:6px; border:1px solid rgba(255,255,255,0.1); background:#23252a; color:#d6d8dc; cursor:pointer; }
 .editor-file-input { display:none; }
 .editor-spaced { margin-top:8px; }
+
+.editor-props { display:flex; flex-direction:column; gap:8px; }
+.editor-prop-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:12px; }
+.editor-prop-row > span { color:#9aa0a6; min-width:72px; }
+.editor-prop-row input, .editor-prop-row select { flex:1; min-width:0; background:#111318; color:#e7e7ea; border:1px solid rgba(255,255,255,0.12); border-radius:6px; padding:6px 8px; font-size:12px; }
+.editor-prop-row input[readonly] { opacity:.75; }

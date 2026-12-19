@@ -164,6 +164,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const previewVideoUrl = currentProxyUrl ?? currentSource ?? "";
   const audioUrl = preview?.audio_url ?? "";
 
+  const segmentOffset = (seg: typeof currentSegment, abs: number) => {
+    if (!seg) return 0;
+    const local = Math.max(0, abs - seg.timeline_start);
+    return (seg.in ?? 0) + local;
+  };
+
   // Build timeline items
   const items: TimelineItem[] = useMemo(() => {
     const out: TimelineItem[] = [];
@@ -203,18 +209,27 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     else { v?.pause(); a?.pause(); }
   }, [playing, previewVideoUrl, audioUrl]);
 
+  // when segment/source changes, seek to correct in-point
   useEffect(() => {
     const v = videoRef.current;
-    if (!v) return;
-    if (playing) void v.play().catch(() => undefined);
-  }, [previewVideoUrl, playing]);
+    if (!v || !currentSegment) return;
+    const want = segmentOffset(currentSegment, playhead);
+    const sync = () => {
+      try {
+        if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = Math.max(0, want);
+      } catch { /* ignore */ }
+      if (playing) void v.play().catch(() => undefined);
+    };
+    if (v.readyState >= 1) sync();
+    else v.addEventListener("loadedmetadata", sync, { once: true });
+  }, [previewVideoUrl, currentSegment?.asset_id, currentSegment?.timeline_start]);
 
 
 
   useEffect(() => {
     if (!playing) return;
-    // fallback timer for when no video
-    if (previewVideoUrl) return;
+    // fallback timer for gaps / audio-only playback
+    if (previewVideoUrl && currentSegment) return;
     playTimer.current = window.setInterval(() => {
       setPlayhead((cur) => {
         const next = cur + 0.05;
@@ -223,24 +238,26 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       });
     }, 50);
     return () => { if (playTimer.current) window.clearInterval(playTimer.current); playTimer.current = null; };
-  }, [playing, previewVideoUrl, duration]);
+  }, [playing, previewVideoUrl, currentSegment?.timeline_start, currentSegment?.asset_id, duration]);
 
   const onVideoTime = () => {
     const v = videoRef.current;
-    if (!v) return;
-    const base = currentSegment?.timeline_start ?? 0;
-    const local = v.currentTime || 0;
-    const abs = base + local;
+    if (!v || !currentSegment) return;
+    const local = (v.currentTime || 0) - (currentSegment.in ?? 0);
+    const abs = currentSegment.timeline_start + Math.max(0, local);
+    if (abs >= currentSegment.timeline_end - 0.05) {
+      const nextSeg = segments.find((s) => s.timeline_start >= currentSegment.timeline_end - 0.02);
+      if (nextSeg) { setPlayhead(nextSeg.timeline_start + 0.01); return; }
+      setPlaying(false);
+      setPlayhead(duration);
+      return;
+    }
     setPlayhead(clamp(abs, 0, duration));
   };
 
   const onVideoEnded = () => {
-    // if there is next segment, advancing playhead will switch source via render
-    const nextSeg = segments.find((s) => s.timeline_start > (currentSegment?.timeline_start ?? -1));
-    if (nextSeg) {
-      setPlayhead(nextSeg.timeline_start + 0.01);
-      return;
-    }
+    const nextSeg = segments.find((s) => s.timeline_start >= (currentSegment?.timeline_end ?? playhead) - 0.02);
+    if (nextSeg) { setPlayhead(nextSeg.timeline_start + 0.01); return; }
     setPlaying(false);
     setPlayhead(duration);
   };
@@ -248,10 +265,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const seekTo = (sec: number) => {
     const next = clamp(sec, 0, duration);
     setPlayhead(next);
-    // if inside current segment, seek video element
     const v = videoRef.current;
-    if (v && currentSegment && next >= currentSegment.timeline_start && next < currentSegment.timeline_end) {
-      v.currentTime = Math.max(0, next - currentSegment.timeline_start);
+    const seg = segments.find((s) => next >= s.timeline_start && next < s.timeline_end);
+    if (v && seg) {
+      const want = (seg.in ?? 0) + Math.max(0, next - seg.timeline_start);
+      try { v.currentTime = Math.max(0, want); } catch { /* ignore */ }
     }
   };
 
@@ -279,8 +297,18 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.classList.remove("drag-over");
+    const itemRaw = e.dataTransfer.getData("application/x-acf-item");
     const raw = e.dataTransfer.getData("application/x-acf-asset");
     const subRaw = e.dataTransfer.getData("application/x-acf-sub");
+
+    if (itemRaw) {
+      try {
+        const payload = JSON.parse(itemRaw) as { id: string; kind: string };
+        setItemTrackMap((m) => ({ ...m, [payload.id]: trackLaneId }));
+        setDropNotice(`Элемент перемещён на дорожку.`);
+      } catch { /* ignore */ }
+      return;
+    }
     if (subRaw) {
       try {
         const payload = JSON.parse(subRaw) as { id?: string; index: number; start: number; end: number; text?: string };
@@ -520,16 +548,57 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
               <div className="editor-inspector-block">
                 <div className="editor-section-title">Свойства элемента</div>
                 {selectedItem ? (
-                  <dl className="editor-kv">
-                    <div><dt>Тип</dt><dd>{selectedItem.kind}</dd></div>
-                    <div><dt>Название</dt><dd style={{overflow:"hidden",textOverflow:"ellipsis"}}>{selectedItem.label}</dd></div>
-                    <div><dt>Начало</dt><dd>{selectedItem.start.toFixed(2)} с</dd></div>
-                    <div><dt>Конец</dt><dd>{selectedItem.end.toFixed(2)} с</dd></div>
-                    <div><dt>Длительность</dt><dd>{Math.max(0, selectedItem.end - selectedItem.start).toFixed(2)} с</dd></div>
-                    {selectedItem.assetId && <div><dt>Asset</dt><dd style={{fontSize:11,opacity:.7}}>{selectedItem.assetId}</dd></div>}
-                  </dl>
+                  <div className="editor-props">
+                    <label className="editor-prop-row"><span>Тип</span><input value={selectedItem.kind} readOnly /></label>
+                    <label className="editor-prop-row"><span>Название</span><input value={selectedItem.label} readOnly /></label>
+                    <label className="editor-prop-row"><span>Начало (с)</span>
+                      <input type="number" step="0.05" min={0} max={duration}
+                        value={selectedItem.start.toFixed(2)}
+                        onChange={(e) => {
+                          const v = clamp(Number(e.target.value || 0), 0, Math.max(0, selectedItem.end - 0.1));
+                          if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
+                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, start:v}; return {...prev, subtitle_events:evs}; });
+                          }
+                        }} />
+                    </label>
+                    <label className="editor-prop-row"><span>Конец (с)</span>
+                      <input type="number" step="0.05" min={0} max={duration}
+                        value={selectedItem.end.toFixed(2)}
+                        onChange={(e) => {
+                          const v = clamp(Number(e.target.value || 0), selectedItem.start + 0.1, duration);
+                          if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
+                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, end:v}; return {...prev, subtitle_events:evs}; });
+                          }
+                        }} />
+                    </label>
+                    <label className="editor-prop-row"><span>Дорожка</span>
+                      <select value={selectedItem.trackId} onChange={(e) => setItemTrackMap((m) => ({ ...m, [selectedItem.id]: e.target.value }))}>
+                        {tracks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    </label>
+                    {selectedItem.kind === "subtitle" && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        if (!trackId || selectedItem.subtitleIndex == null) return;
+                        const ev = (preview?.subtitle_events ?? [])[selectedItem.subtitleIndex];
+                        if (!ev) return;
+                        try {
+                          const bundleL = await getTrackLyrics(trackId);
+                          const doc = bundleL.lyrics;
+                          const line = doc.lines[selectedItem.subtitleIndex] ?? null;
+                          if (!line) { setDropNotice("Не найдена строка лирики для сохранения."); return; }
+                          const start_ms = Math.round(ev.start * 1000);
+                          const end_ms = Math.round(ev.end * 1000);
+                          const nextLines = doc.lines.map((l) => l.index === line.index ? { ...l, start_ms, end_ms, words: (l.words?.length === 1 ? [{...l.words[0], start_ms, end_ms}] : l.words) } : l);
+                          await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+                          setDropNotice("Тайминг субтитра сохранён.");
+                          onChanged?.();
+                        } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг"); }
+                      }}>Сохранить тайминг</button>
+                    )}
+                    {selectedItem.assetId && <div className="editor-prop-row"><span>Asset</span><span style={{fontSize:11,opacity:.7,wordBreak:"break-all"}}>{selectedItem.assetId}</span></div>}
+                  </div>
                 ) : (
-                  <p className="editor-placeholder">Выберите элемент на таймлайне, чтобы увидеть свойства.</p>
+                  <p className="editor-placeholder">Выберите элемент на таймлайне, чтобы увидеть и изменить свойства.</p>
                 )}
                 <div className="editor-section-title" style={{marginTop:12}}>Проект</div>
                 <dl className="editor-kv">
@@ -614,15 +683,20 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           className={`editor-clip editor-clip-${it.kind}${selected ? " is-selected" : ""}`}
                           style={{ left, width: w }}
                           title={it.label}
-                          onPointerDown={(e) => onItemPointerDown(e, it, "move")}
-                          onPointerMove={onItemPointerMove}
-                          onPointerUp={(e) => void onItemPointerUp(e)}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/x-acf-item", JSON.stringify({ id: it.id, kind: it.kind }));
+                            if (it.kind === "subtitle" && it.subtitleIndex != null) {
+                              e.dataTransfer.setData("application/x-acf-sub", JSON.stringify({ id: it.id, index: it.subtitleIndex, start: it.start, end: it.end, text: it.label }));
+                            }
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
                           onClick={(e) => { e.stopPropagation(); setSelectedItemId(it.id); setTab("Свойства"); }}
                         >
-                          <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => onItemPointerDown(e, it, "resize-l")} />
+                          <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
                           {it.kind === "video" && <span className="editor-clip-filmstrip" aria-hidden="true" />}
-                          <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => onItemPointerDown(e, it, "resize-r")} />
+                          <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-r"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                         </div>
                       );
                     })}
