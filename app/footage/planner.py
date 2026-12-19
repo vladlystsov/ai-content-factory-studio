@@ -57,6 +57,7 @@ class PlanOptions:
     variant: int = 1
     seed: int | None = None
     keep_locked: bool = True
+    fragment_start_sec: float = 0.0
 
 
 def _clip_frames(clip: ClipInfo, fps: int) -> int:
@@ -215,7 +216,7 @@ def _subtitle_events(
     options: PlanOptions, duration_sec: float
 ) -> tuple[Hook | None, list[SubtitleEvent]]:
     events: list[SubtitleEvent] = []
-    fragment_start = 0.0
+    fragment_start = max(0.0, float(getattr(options, "fragment_start_sec", 0.0) or 0.0))
     if options.lyrics is not None:
         previous_end = 0.0
         for line in options.lyrics.lines:
@@ -252,10 +253,11 @@ def plan_edl(options: PlanOptions) -> PlanResult:
     if not options.audio_asset_id:
         raise FootageValidationError("У трека нет аудио-ассета")
 
+    fragment_start = max(0.0, float(getattr(options, "fragment_start_sec", 0.0) or 0.0))
     total_frames = max(1, round(options.duration_sec * options.fps))
     duration_sec = total_frames / options.fps
     seed = options.seed if options.seed is not None else (
-        (options.variant * 1009 + total_frames) % 2_147_483_647
+        (options.variant * 1009 + total_frames + int(fragment_start * 10)) % 2_147_483_647
     )
     clips_by_id = {clip.asset_id: clip for clip in options.clips}
     locked = _locked_segments(options, clips_by_id, total_frames)
@@ -271,11 +273,11 @@ def plan_edl(options: PlanOptions) -> PlanResult:
         fps=options.fps,
         resolution=options.resolution,
         duration_sec=duration_sec,
-        fragment=Fragment(start=0.0, end=duration_sec),
+        fragment=Fragment(start=fragment_start, end=fragment_start + duration_sec),
         audio=AudioTrack(
             asset_id=options.audio_asset_id,
-            in_sec=0.0,
-            out_sec=duration_sec,
+            in_sec=fragment_start,
+            out_sec=fragment_start + duration_sec,
             fade_in=0.2,
             fade_out=0.5,
             loudness_lufs=-14.0,
