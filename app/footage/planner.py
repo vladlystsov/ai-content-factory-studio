@@ -267,6 +267,32 @@ def plan_edl(options: PlanOptions) -> PlanResult:
 
     hook, events = _subtitle_events(options, duration_sec)
     style_id = options.default_style_id or DEFAULT_STYLE_ID
+    extra_video_tracks: list[VideoTrack] = []
+    audio_tracks: list[AudioTrack] = []
+    overlays: list[dict] = []
+    if options.existing_edl is not None:
+        for track in options.existing_edl.video_tracks[1:]:
+            kept_segments: list[VideoSegment] = []
+            for seg in track.segments:
+                if seg.timeline_start >= duration_sec - 1e-6:
+                    continue
+                end = min(seg.timeline_end, duration_sec)
+                if end - seg.timeline_start < 0.05:
+                    continue
+                out_sec = seg.out_sec
+                if end < seg.timeline_end:
+                    delta = seg.timeline_end - end
+                    out_sec = max(seg.in_sec + 0.05, seg.out_sec - delta)
+                kept_segments.append(seg.model_copy(update={"timeline_end": end, "out_sec": out_sec}))
+            extra_video_tracks.append(VideoTrack(name=track.name, segments=kept_segments))
+        for at in options.existing_edl.audio_tracks:
+            if at.in_sec >= duration_sec - 1e-6:
+                continue
+            end = min(at.out_sec, duration_sec)
+            if end <= at.in_sec:
+                continue
+            audio_tracks.append(at.model_copy(update={"out_sec": end}))
+        overlays = list(options.existing_edl.overlays)
     edl = EditDecisionList(
         edl_id=options.edl_id or f"edl-{options.track_id[:8]}-v{options.variant}",
         track_id=options.track_id,
@@ -282,9 +308,10 @@ def plan_edl(options: PlanOptions) -> PlanResult:
             fade_out=0.5,
             loudness_lufs=-14.0,
         ),
-        video_tracks=[VideoTrack(name="main", segments=segments)],
+        audio_tracks=audio_tracks,
+        video_tracks=[VideoTrack(name="main", segments=segments), *extra_video_tracks],
         subtitles=Subtitles(style_id=style_id, hook=hook, events=events),
-        overlays=[],
+        overlays=overlays,
         seed=seed,
     )
     return PlanResult(edl=edl, seed=seed, variant=options.variant)

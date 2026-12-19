@@ -50,6 +50,8 @@ export type AudioTrack = {
   asset_id: string;
   in: number;
   out: number;
+  timeline_start?: number;
+  timeline_end?: number | null;
   fade_in: number;
   fade_out: number;
   loudness_lufs: number;
@@ -92,6 +94,7 @@ export type EditDecisionList = {
   duration_sec: number;
   fragment: { start: number; end: number };
   audio: AudioTrack;
+  audio_tracks?: AudioTrack[];
   video_tracks: VideoTrack[];
   subtitles: {
     style_id: string;
