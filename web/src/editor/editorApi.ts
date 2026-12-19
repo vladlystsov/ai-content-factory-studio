@@ -43,6 +43,7 @@ export type FootagePlanRequest = {
   start_sec?: number | null;
   start_mode?: "start" | "chorus" | "auto";
   allow_fallback_background?: boolean;
+  background_mode?: "auto" | "mood" | "footage";
 };
 
 export type AudioTrack = {

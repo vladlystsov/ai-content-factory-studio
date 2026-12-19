@@ -119,6 +119,7 @@ def make_plan_footage_handler(
             start_sec=float(raw_start) if raw_start is not None else None,
             start_mode=str(payload.get("start_mode") or "start"),
             allow_fallback_background=bool(payload.get("allow_fallback_background", False)),
+            background_mode=str(payload.get("background_mode") or "auto"),
             progress=progress,
         )
 

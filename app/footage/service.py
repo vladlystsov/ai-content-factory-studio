@@ -354,6 +354,7 @@ class FootageService:
                 "start_sec": request.start_sec,
                 "start_mode": request.start_mode,
                 "allow_fallback_background": request.allow_fallback_background,
+                "background_mode": request.background_mode,
             },
         )
         self.runtime.submit(job.id, job.type)
@@ -384,6 +385,7 @@ class FootageService:
         start_sec: float | None = None,
         start_mode: str = "start",
         allow_fallback_background: bool = False,
+        background_mode: str = "auto",
         progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         project_dir = self._project_dir(user, project)
@@ -424,7 +426,9 @@ class FootageService:
                     brightness=analysis.brightness if analysis else 0.5,
                 )
             )
-        if not clips and allow_fallback_background:
+        want_mood = background_mode == "mood"
+        want_auto_fallback = background_mode == "auto" and allow_fallback_background
+        if want_mood or (not clips and want_auto_fallback):
             fallback = self._ensure_fallback_background(
                 project_dir=project_dir,
                 project=project,
@@ -434,10 +438,17 @@ class FootageService:
                 height=int(manifest.settings.resolution[1]),
             )
             if fallback is not None:
-                clips.append(fallback)
+                if want_mood:
+                    clips = [fallback]
+                else:
+                    clips.append(fallback)
         if not clips:
+            if background_mode == "mood":
+                raise FootageValidationError(
+                    "Не удалось создать mood-фон. Проверьте, что FFmpeg установлен и доступен."
+                )
             raise FootageValidationError(
-                "В видео-пуле нет клипов с известной длительностью — загрузите видео"
+                "В видео-пуле нет клипов с известной длительностью — загрузите видео или выберите mood-фон"
             )
 
         audio_asset = self.db.get(Asset, track.asset_id)

@@ -69,6 +69,7 @@ export function QuickCreatePanel({
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<"ok" | "error">("ok");
   const [startMode, setStartMode] = useState<"start" | "chorus">("start");
+  const [backgroundMode, setBackgroundMode] = useState<"auto" | "mood" | "footage">("auto");
   const [styles, setStyles] = useState<StyleOption[]>([]);
   const [styleId, setStyleId] = useState<string>("clean");
 
@@ -158,6 +159,17 @@ export function QuickCreatePanel({
     ];
     setSteps(initial);
     try {
+      if (backgroundMode !== "footage") {
+        try {
+          const diag = await (await fetch("/api/diagnostics")).json() as { checks?: Array<{ id: string; status: string }> };
+          const ff = (diag.checks ?? []).find((c) => c.id === "ffmpeg" || c.id === "ffmpeg_path" || c.id === "media.ffmpeg");
+          if (ff && ff.status !== "ok") {
+            throw new Error("FFmpeg недоступен (нужен для рендера/mood-фона). Откройте Диагностику и установите FFmpeg.");
+          }
+        } catch (e) {
+          if (e instanceof Error && e.message.includes("FFmpeg недоступен")) throw e;
+        }
+      }
       try { await updateProject(projectId, { settings: { default_style_id: styleId } as any }); } catch { /* non-fatal */ }
       let next = initial;
       const needsAnalysis = !selected.bpm || !selected.duration_sec;
@@ -183,7 +195,7 @@ export function QuickCreatePanel({
 
       next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
       setSteps([...next]);
-      const planned = await planFootage(selected.id, { variant: 1, keep_locked: false, allow_fallback_background: true, start_mode: "start" });
+      const planned = await planFootage(selected.id, { variant: 1, keep_locked: false, allow_fallback_background: backgroundMode !== "footage", background_mode: backgroundMode, start_mode: "start" });
       await waitJob(planned.job.id, (j) => { setSteps((cur) => setStep(cur, "plan", { state: "running", detail: j.stage || j.status })); });
       next = setStep(next, "plan", { state: "done", detail: "План готов" });
       setSteps([...next]);
@@ -226,6 +238,18 @@ export function QuickCreatePanel({
     setSteps(initial);
 
     try {
+      if (backgroundMode !== "footage") {
+        try {
+          const diag = await (await fetch("/api/diagnostics")).json() as { checks?: Array<{ id: string; status: string }> };
+          const ff = (diag.checks ?? []).find((c) => c.id === "ffmpeg" || c.id === "ffmpeg_path" || c.id === "media.ffmpeg");
+          if (ff && ff.status !== "ok") {
+            throw new Error("FFmpeg недоступен (нужен для рендера/mood-фона). Откройте Диагностику и установите FFmpeg.");
+          }
+        } catch (e) {
+          if (e instanceof Error && e.message.includes("FFmpeg недоступен")) throw e;
+          // diagnostics unavailable - continue, backend will report
+        }
+      }
       try { await updateProject(projectId, { settings: { default_style_id: styleId } as any }); } catch { /* non-fatal */ }
       // 1. Analyze (skip if already has bpm/duration)
       let next = initial;
@@ -265,7 +289,8 @@ export function QuickCreatePanel({
         keep_locked: false,
         duration_limit_sec: PREVIEW_SECONDS,
         start_mode: startMode,
-        allow_fallback_background: true,
+        allow_fallback_background: backgroundMode !== "footage",
+        background_mode: backgroundMode,
       });
       const planJob = await waitJob(planned.job.id, (j) => {
         setSteps((cur) => setStep(cur, "plan", { state: "running", detail: j.stage || j.status }));
@@ -373,6 +398,14 @@ export function QuickCreatePanel({
                 {(styles.length ? styles : [{id:"clean",name:"Clean"}]).map((st) => (
                   <option key={st.id} value={st.id}>{st.name}</option>
                 ))}
+              </select>
+            </label>
+            <label className="field quick-mode-field">
+              <span>Фон</span>
+              <select value={backgroundMode} onChange={(e) => setBackgroundMode(e.target.value as "auto" | "mood" | "footage")} disabled={busy}>
+                <option value="auto">Авто (футажи или mood-фон)</option>
+                <option value="mood">Только mood-фон</option>
+                <option value="footage">Только загруженные футажи</option>
               </select>
             </label>
             <button className="btn btn-primary" type="button" onClick={() => void run()} disabled={busy || !trackId}>
