@@ -144,6 +144,12 @@ export function getJob(jobId: string): Promise<{ job: { id: string; status: stri
   return jsonRequest(`/api/jobs/${encodeURIComponent(jobId)}`);
 }
 
+export type LyricsTranscriberInfo = { id: string; label: string; available: boolean; requires_model_path?: boolean };
+
+export function getLyricsTranscribers(): Promise<{ default: string; items: LyricsTranscriberInfo[] }> {
+  return jsonRequest(`/api/lyrics/transcribers`);
+}
+
 
 export function importTrackLyrics(trackId: string, file: File): Promise<LyricsBundle> {
   const form = new FormData();
