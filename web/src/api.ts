@@ -777,7 +777,7 @@ export async function generateLyricsDraft(trackId: string, durationLimitSec?: nu
 
 export function planFootage(
   trackId: string,
-  body: { variant?: number; seed?: number | null; keep_locked?: boolean; duration_limit_sec?: number | null; start_sec?: number | null; start_mode?: "start" | "chorus" | "auto"; allow_fallback_background?: boolean },
+  body: { variant?: number; seed?: number | null; keep_locked?: boolean; duration_limit_sec?: number | null; start_sec?: number | null; start_mode?: "start" | "chorus" | "auto"; allow_fallback_background?: boolean; background_mode?: "auto" | "mood" | "footage" },
 ) {
   return request<any>(`/api/tracks/${encodeURIComponent(trackId)}/footage/plan`, {
     method: "POST",

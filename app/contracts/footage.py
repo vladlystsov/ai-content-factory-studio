@@ -58,6 +58,7 @@ class FootagePlanRequest(ACFModel):
     start_sec: float | None = Field(default=None, ge=0.0)
     start_mode: Literal["start", "chorus", "auto"] = "start"
     allow_fallback_background: bool = False
+    background_mode: Literal["auto", "mood", "footage"] = "auto"
 
 
 class PreviewData(ACFModel):
