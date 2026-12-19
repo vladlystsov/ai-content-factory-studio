@@ -546,20 +546,76 @@ class FootageService:
         if ffmpeg is None:
             return None
 
-        mood = (track.mood or "").lower()
+        mood = (track.mood or "").lower().strip()
+        bpm = float(track.bpm or 0.0)
+        key = (track.key or "").lower().strip()
+        # Simple keyword hint from lyrics (if present)
+        lyrics_hint = ""
+        try:
+            lyrics_path = self._track_dir(project_dir, track.id) / "lyrics.json"
+            if lyrics_path.is_file():
+                payload = json.loads(lyrics_path.read_text(encoding="utf-8"))
+                lyrics_hint = " ".join((line.get("text") or "") for line in (payload.get("lines") or [])[:20]).lower()
+        except Exception:
+            lyrics_hint = ""
+
+        # Base palettes by mood
         palette = {
-            "energetic": "#2a1038",
-            "happy": "#1a2a3a",
-            "aggressive": "#2a0f14",
-            "dark": "#0b0d12",
-            "melancholic": "#101826",
-            "calm": "#0f1f1c",
-            "romantic": "#2a1320",
+            "energetic": ("#2a1038", "#12071a"),
+            "happy": ("#2b3a1a", "#0f1a10"),
+            "aggressive": ("#3a1014", "#140607"),
+            "dark": ("#0b0d12", "#030406"),
+            "melancholic": ("#101826", "#080d14"),
+            "sad": ("#101826", "#080d14"),
+            "calm": ("#0f1f1c", "#081311"),
+            "romantic": ("#2a1320", "#140910"),
+            "dreamy": ("#1a1f3a", "#0a0d18"),
+            "neutral": ("#121722", "#05070b"),
         }
-        color = palette.get(mood, "#121722")
-        color2 = "#05070b"
+        color, color2 = palette.get(mood, ("#121722", "#05070b"))
+
+        # Tonality (key): minor -> colder/darker, major -> warmer/brighter tint
+        is_minor = "minor" in key or key.endswith("m")
+        is_major = "major" in key
+        if is_minor:
+            color2 = "#04050a"
+        elif is_major and mood in {"happy", "energetic", "romantic", "calm"}:
+            # warm tint a bit
+            color = {"energetic": "#3a1a3f", "happy": "#3a3a1a", "romantic": "#3a1830", "calm": "#16302a"}.get(mood, color)
+
+        # Speed (bpm): fast -> more contrast/saturated accent, slow -> deeper
+        if bpm >= 130:
+            if mood in {"dark", "aggressive", "melancholic", "sad"}:
+                color = "#2a0d18"
+            elif mood in {"happy", "energetic"}:
+                color = "#3a1248"
+        elif 0 < bpm <= 85:
+            color2 = "#050608"
+
+        # Text keywords (very light heuristic)
+        text = lyrics_hint
+        if any(k in text for k in ["love", "люб", "heart", "серд"]):
+            color = "#2f1324" if not is_minor else "#220f1c"
+        if any(k in text for k in ["night", "ноч", "dark", "тьм", "тень"]):
+            color = "#0a0f1a"
+            color2 = "#020307"
+        if any(k in text for k in ["sun", "солн", "light", "свет", "dream", "мечт"]) and not is_minor:
+            color = "#24321a"
+
+        # Final safety
+        if not isinstance(color, str) or not color.startswith("#"):
+            color = "#121722"
+        if not isinstance(color2, str) or not color2.startswith("#"):
+            color2 = "#05070b"
         safe_dur = max(10.0, min(float(duration_sec or 30.0), 120.0))
-        name = f"auto_bg_{(track.mood or 'neutral').lower()}_{width}x{height}.mp4"
+        sig = hashlib.sha256(f"{mood}|{bpm}|{key}|{color}|{color2}".encode()).hexdigest()[:10]
+        name = f"auto_bg_{(track.mood or 'neutral').lower()}_{sig}_{width}x{height}.mp4"
+        rel = Path("assets") / "generated" / name
+        out_path = project_dir / rel
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        safe_dur = max(10.0, min(float(duration_sec or 30.0), 120.0))
+        sig = hashlib.sha256(f"{mood}|{bpm}|{key}|{color}|{color2}".encode()).hexdigest()[:10]
+        name = f"auto_bg_{(track.mood or 'neutral').lower()}_{sig}_{width}x{height}.mp4"
         rel = Path("assets") / "generated" / name
         out_path = project_dir / rel
         out_path.parent.mkdir(parents=True, exist_ok=True)
