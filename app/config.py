@@ -84,7 +84,7 @@ class Settings(BaseSettings):
     whisper_model_path: str | None = Field(
         default=None, validation_alias=_env("WHISPER_MODEL_PATH")
     )
-    whisper_device: str = Field(default="auto", validation_alias=_env("WHISPER_DEVICE"))
+    whisper_device: str = Field(default="cpu", validation_alias=_env("WHISPER_DEVICE"))
     whisper_compute_type: str = Field(
         default="int8", validation_alias=_env("WHISPER_COMPUTE_TYPE")
     )

@@ -145,18 +145,29 @@ class FasterWhisperTranscriber:
                 "faster-whisper не установлен. Установите пакет и укажите ACF_WHISPER_MODEL_PATH."
             ) from exc
 
-        model_path = (settings.whisper_model_path or "").strip()
-        if not model_path:
+        model_ref = (settings.whisper_model_path or "").strip()
+        if not model_ref:
             raise TranscribeUnavailable(
-                "Не задан ACF_WHISPER_MODEL_PATH. Укажите локальный путь к модели Whisper (без автозагрузки)."
+                "Не задан ACF_WHISPER_MODEL_PATH. Укажите локальный путь/имя модели Whisper (без автозагрузки)."
             )
-        model_dir = Path(model_path)
-        if not model_dir.exists():
-            raise TranscribeUnavailable(f"Модель Whisper не найдена: {model_dir}")
 
-        device = settings.whisper_device or "auto"
+        device = settings.whisper_device or "cpu"
         compute_type = settings.whisper_compute_type or "int8"
-        model = WhisperModel(str(model_dir), device=device, compute_type=compute_type, local_files_only=True)
+        model_path = Path(model_ref)
+
+        # If a local directory is provided, use it directly.
+        if model_path.exists():
+            model = WhisperModel(str(model_path), device=device, compute_type=compute_type, local_files_only=True)
+        else:
+            # Treat as model name and use local cache only (no download during job).
+            download_root = str((settings.workspace_root / "models" / "faster-whisper").resolve())
+            try:
+                model = WhisperModel(model_ref, device=device, compute_type=compute_type, download_root=download_root, local_files_only=True)
+            except Exception as exc:
+                raise TranscribeUnavailable(
+                    f"Локальная модель Whisper '{model_ref}' не найдена в {download_root}. " 
+                    "Скачайте/установите модель заранее (без автозагрузки в рантайме)."
+                ) from exc
         segments, _info = model.transcribe(str(inp.audio_path), language=inp.language or None, word_timestamps=True)
         lines: list[LyricsLine] = []
         for idx, seg in enumerate(segments):
