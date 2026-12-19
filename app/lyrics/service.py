@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -321,7 +322,7 @@ class LyricsService:
             "break": "Брейк",
         }
         lines: list[LyricsLine] = []
-        for index, section in enumerate(sections, start=1):
+        for _section_index, section in enumerate(sections):
             start = float(getattr(section, "start", 0.0) or 0.0)
             end = float(getattr(section, "end", start + 2.0) or (start + 2.0))
             start = max(0.0, min(start, duration))
@@ -332,35 +333,60 @@ class LyricsService:
             text = labels.get(
                 raw_label.lower().replace(" ", "_"), raw_label.replace("_", " ").capitalize()
             ) or "..."
-            line_id = f"l{index:03d}"
             start_ms = int(round(start * 1000))
             end_ms = int(round(end * 1000))
+            line_index = len(lines)
             lines.append(
                 LyricsLine(
-                    id=line_id,
-                    text=text,
+                    index=line_index,
                     start_ms=start_ms,
                     end_ms=end_ms,
-                    words=[LyricsWord(id=f"{line_id}_w1", text=text, start_ms=start_ms, end_ms=end_ms)],
+                    text=text,
+                    raw_text=text,
+                    confidence=1.0,
+                    flags=[],
+                    words=[
+                        LyricsWord(
+                            index=0,
+                            start_ms=start_ms,
+                            end_ms=end_ms,
+                            text=text,
+                            confidence=1.0,
+                        )
+                    ],
                 )
             )
             if len(lines) >= 48:
                 break
 
         if not lines:
-            end_ms = min(4000, int(duration * 1000))
+            end_ms = max(1000, min(4000, int(duration * 1000)))
             lines = [
                 LyricsLine(
-                    id="l001",
-                    text="...",
+                    index=0,
                     start_ms=0,
                     end_ms=end_ms,
-                    words=[LyricsWord(id="l001_w1", text="...", start_ms=0, end_ms=end_ms)],
+                    text="...",
+                    raw_text="...",
+                    confidence=1.0,
+                    flags=[],
+                    words=[LyricsWord(index=0, start_ms=0, end_ms=end_ms, text="...", confidence=1.0)],
                 )
             ]
 
-        document = LyricsDocument(track_id=track.id, source="imported", language="auto", lines=lines)
-        normalized = normalize_document(document, track_id=track.id, existing=None, bump_version=True)
+        raw_text = "\n".join(line.text for line in lines)
+        document = LyricsDocument(
+            schema_version=1,
+            document_id=str(uuid.uuid4()),
+            track_id=track.id,
+            language="ru",
+            source="imported",
+            version=1,
+            raw_text=raw_text,
+            normalized_text=raw_text,
+            lines=lines,
+        )
+        normalized = normalize_document(document, track_id=track.id, existing=None, bump_version=False)
         lrc_text = self._write_document(project_dir, track, normalized, existing=None)
         manifest, outcome = self._update_manifest(
             user=user,
