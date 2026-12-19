@@ -80,18 +80,40 @@ function snapValue(v: number, points: number[], threshold: number): number {
   return best;
 }
 
-function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; outSec: number }) {
-  const [shots, setShots] = useState<string[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    if (!src) { setShots([]); return; }
+const filmstripCache = new Map<string, string[]>();
+const filmstripInflight = new Map<string, Promise<string[]>>();
+let filmstripActive = 0;
+const filmstripQueue: Array<() => void> = [];
+
+function runFilmstripTask<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      filmstripActive += 1;
+      fn().then(resolve, reject).finally(() => {
+        filmstripActive -= 1;
+        const next = filmstripQueue.shift();
+        if (next) next();
+      });
+    };
+    if (filmstripActive < 2) run();
+    else filmstripQueue.push(run);
+  });
+}
+
+async function loadFilmstrip(src: string, inSec: number, outSec: number, count: number): Promise<string[]> {
+  const key = `${src}|${inSec.toFixed(2)}|${outSec.toFixed(2)}|${count}`;
+  const cached = filmstripCache.get(key);
+  if (cached) return cached;
+  const inflight = filmstripInflight.get(key);
+  if (inflight) return inflight;
+  const promise = runFilmstripTask(async () => {
     const video = document.createElement("video");
     video.muted = true;
-    video.preload = "auto";
+    video.preload = "metadata";
     video.playsInline = true;
+    video.crossOrigin = "anonymous";
     video.src = src;
     const dur = Math.max(0.1, outSec - inSec);
-    const count = 6;
     const times = Array.from({ length: count }, (_, i) => inSec + (i / Math.max(1, count - 1)) * Math.max(0, dur - 0.05));
     const out: string[] = [];
     const canvas = document.createElement("canvas");
@@ -102,33 +124,60 @@ function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; ou
       video.addEventListener("seeked", done, { once: true });
       try { video.currentTime = Math.max(0, t); } catch { done(); }
     });
-    void (async () => {
-      try {
-        await new Promise<void>((resolve, reject) => {
-          video.addEventListener("loadedmetadata", () => resolve(), { once: true });
-          video.addEventListener("error", () => reject(new Error("video")), { once: true });
-        });
-        for (const t of times) {
-          if (cancelled) break;
-          await seek(t);
-          if (!ctx) break;
-          const w = video.videoWidth || 96;
-          const h = video.videoHeight || 160;
-          const scale = Math.max(canvas.width / w, canvas.height / h);
-          const dw = w * scale; const dh = h * scale;
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(video, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-          out.push(canvas.toDataURL("image/jpeg", 0.45));
-        }
-        if (!cancelled) setShots(out);
-      } catch {
-        if (!cancelled) setShots([]);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        video.addEventListener("loadedmetadata", () => resolve(), { once: true });
+        video.addEventListener("error", () => reject(new Error("video")), { once: true });
+      });
+      for (const t of times) {
+        await seek(t);
+        if (!ctx) break;
+        const w = video.videoWidth || 96;
+        const h = video.videoHeight || 160;
+        const scale = Math.max(canvas.width / w, canvas.height / h);
+        const dw = w * scale; const dh = h * scale;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(video, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        out.push(canvas.toDataURL("image/jpeg", 0.42));
       }
-    })();
-    return () => { cancelled = true; video.removeAttribute("src"); video.load(); };
+    } finally {
+      video.removeAttribute("src");
+      video.load();
+    }
+    filmstripCache.set(key, out);
+    // simple cap
+    if (filmstripCache.size > 120) {
+      const first = filmstripCache.keys().next().value;
+      if (first) filmstripCache.delete(first);
+    }
+    return out;
+  }).finally(() => {
+    filmstripInflight.delete(key);
+  });
+  filmstripInflight.set(key, promise);
+  return promise;
+}
+
+function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; outSec: number }) {
+  const [shots, setShots] = useState<string[]>(() => {
+    const key = `${src}|${inSec.toFixed(2)}|${outSec.toFixed(2)}|5`;
+    return filmstripCache.get(key) ?? [];
+  });
+  useEffect(() => {
+    let cancelled = false;
+    if (!src) { setShots([]); return; }
+    const key = `${src}|${inSec.toFixed(2)}|${outSec.toFixed(2)}|5`;
+    const cached = filmstripCache.get(key);
+    if (cached) { setShots(cached); return; }
+    void loadFilmstrip(src, inSec, outSec, 5).then((out) => {
+      if (!cancelled) setShots(out);
+    }).catch(() => {
+      if (!cancelled) setShots([]);
+    });
+    return () => { cancelled = true; };
   }, [src, inSec, outSec]);
   if (shots.length === 0) return <span className="editor-clip-filmstrip" aria-hidden="true" />;
-  return <span className="editor-clip-filmstrip editor-clip-filmstrip-real" aria-hidden="true">{shots.map((s, i) => (<img key={i} src={s} alt="" />))}</span>;
+  return <span className="editor-clip-filmstrip editor-clip-filmstrip-real" aria-hidden="true">{shots.map((s, i) => (<img key={i} src={s} alt="" loading="lazy" />))}</span>;
 }
 
 export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, onClose, onChanged }: EditorWorkspaceProps) {
