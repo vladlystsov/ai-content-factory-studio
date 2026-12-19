@@ -139,11 +139,28 @@ class FasterWhisperTranscriber:
 
     def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
         try:
+            import av  # type: ignore
             from faster_whisper import WhisperModel  # type: ignore
         except Exception as exc:  # pragma: no cover - optional dependency
             raise TranscribeUnavailable(
                 "faster-whisper не установлен. Установите пакет и укажите ACF_WHISPER_MODEL_PATH."
             ) from exc
+
+        # Compatibility: faster-whisper 1.2.x passes metadata_errors to av.open,
+        # but some PyAV builds do not accept this kwarg.
+        try:
+            _orig_av_open = av.open
+            def _safe_av_open(*args, **kwargs):
+                try:
+                    return _orig_av_open(*args, **kwargs)
+                except TypeError as e:
+                    if "metadata_errors" in kwargs and "metadata_errors" in str(e):
+                        kwargs.pop("metadata_errors", None)
+                        return _orig_av_open(*args, **kwargs)
+                    raise
+            av.open = _safe_av_open  # type: ignore[assignment]
+        except Exception:
+            pass
 
         model_ref = (settings.whisper_model_path or "").strip()
         if not model_ref:
