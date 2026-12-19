@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ProjectManifest } from "../api";
+import { createTrack, listAssets, type AssetItem, type ProjectManifest } from "../api";
 import type { EditorDataSource } from "./adapter/editorDataSource";
 import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
 
@@ -48,6 +48,7 @@ export function MediaBin({
   const [libLoading, setLibLoading] = useState(false);
   const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
   const [fontBusy, setFontBusy] = useState<string | null>(null);
+  const [audioAssets, setAudioAssets] = useState<AssetItem[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +64,12 @@ export function MediaBin({
     void fontsCatalog().then((items) => { if (!cancelled) setFontCatalog(items); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listAssets(projectId).then((items) => { if (!cancelled) setAudioAssets(items.filter((a) => a.kind === "audio")); }).catch(() => { if (!cancelled) setAudioAssets([]); });
+    return () => { cancelled = true; };
+  }, [projectId, refreshKey]);
 
   useEffect(() => {
     if (fontCatalog.length === 0) return;
@@ -159,6 +166,19 @@ export function MediaBin({
     }
   }
 
+  async function handleUseAsTrack(asset: AssetItem): Promise<void> {
+    setActionError(null); setNotice(null);
+    try {
+      const created = await createTrack(projectId, { asset_id: asset.id });
+      if (created.manifest) onManifest(created.manifest);
+      setNotice(`Активный трек: ${created.track.title || asset.original_name}`);
+      onRefresh();
+      onChanged?.();
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }
+
   async function handleAnalyze(): Promise<void> {
     if (analyzing) return;
     setAnalyzing(true); setActionError(null); setNotice(null);
@@ -224,7 +244,7 @@ export function MediaBin({
 
       {category === "audio" && (
         <div className="editor-section">
-          <div className="editor-section-title">Аудио</div>
+          <div className="editor-section-title">Активный трек</div>
           <div className="editor-placeholder-card">
             <strong>{track?.title || "Трек не выбран"}</strong>
             <span>
@@ -232,13 +252,41 @@ export function MediaBin({
               {track?.duration_sec ? ` · ${Math.round(track.duration_sec)} с` : ""}
             </span>
           </div>
+
+          <div className="editor-section-title" style={{marginTop:10}}>Аудио-ассеты (перетащите на таймлайн)</div>
+          {audioAssets.length === 0 ? (
+            <div className="editor-placeholder-card editor-placeholder-muted">Аудио-ассетов пока нет.</div>
+          ) : (
+            <div className="editor-footage-list">
+              {audioAssets.map((asset) => (
+                <article
+                  key={asset.id}
+                  className="editor-footage-card"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-asset", JSON.stringify({ kind: "audio", assetId: asset.id, name: asset.original_name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
+                  title="Перетащите на таймлайн или сделайте активным треком"
+                >
+                  <div className="editor-footage-body">
+                    <div className="editor-footage-name" title={asset.original_name}>{asset.original_name}</div>
+                    <div className="editor-footage-meta"><span>{asset.mime || "audio"}</span>{asset.duration_sec ? <span>{Math.round(asset.duration_sec)}с</span> : null}</div>
+                    <div className="editor-footage-actions">
+                      <button type="button" className="editor-chip-btn" onClick={() => void handleUseAsTrack(asset)}>Сделать треком</button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
           <div className="editor-import-box" style={{marginTop:10}}>
             <div className="editor-section-title">Импорт аудио по URL</div>
             <div className="editor-import-row">
               <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (.mp3/.wav/...)" />
               <button type="button" className="editor-chip-btn" disabled={importingUrl || !importUrl.trim()} onClick={() => void handleImportUrl()}>{importingUrl ? "..." : "Импорт"}</button>
             </div>
-            <div className="editor-placeholder-muted" style={{fontSize:11}}>Импортирует файл в ассеты проекта. Привязка к таймлайну/замена трека — следующим шагом.</div>
           </div>
         </div>
       )}

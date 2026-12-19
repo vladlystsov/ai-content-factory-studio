@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ApiError, listTracks, type ProjectManifest } from "../api";
+import { ApiError, createTrack, listTracks, type ProjectManifest } from "../api";
 import { importAssetFromUrl, type EdlBundle, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
@@ -390,6 +390,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         await ds.patchFootage(projectId, payload.assetId, { excluded: false, favorite: true });
         await ds.planFootage(trackId, { variant: 1, keep_locked: true, allow_fallback_background: false });
         setDropNotice("Клип добавлен и план обновлён.");
+        refresh();
+        onChanged?.();
+      } else if (payload.kind === "audio" && payload.assetId) {
+        setDropNotice(`Устанавливаем аудио «${payload.name ?? payload.assetId}» как активный трек...`);
+        const created = await createTrack(projectId, { asset_id: payload.assetId });
+        if (created.manifest) onManifest(created.manifest);
+        setTrackId(created.track.id);
+        setDropNotice(`Активный трек обновлён: ${created.track.title || payload.name || "audio"}`);
         refresh();
         onChanged?.();
       } else {
