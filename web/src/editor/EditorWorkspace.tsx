@@ -1,15 +1,6 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ApiError, listTracks, type JobInfo, type ProjectManifest } from "../api";
-import { getEditorDataSource, type EdlSaveResult } from "./adapter/editorDataSource";
-import {
-  DEFAULT_SUBTITLE_STYLE,
-  errorText,
-  type FootageItem,
-  type PreviewData,
-  type StylePreset,
-  type SubtitleStyle,
-} from "./editorApi";
-import { LrcStudio } from "./LrcStudio";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ApiError, listTracks, type ProjectManifest } from "../api";
+import { type EdlBundle, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
 import { PromoPanel } from "./PromoPanel";
@@ -18,97 +9,301 @@ import { RenderPanel } from "./RenderPanel";
 import { StoryboardPanel } from "./StoryboardPanel";
 import { StylePanel } from "./StylePanel";
 import { useRenderQueue } from "./useRenderQueue";
+import { errorText, type StylePreset, type SubtitleStyle } from "./editorApi";
+import type { EditorDataSource } from "./adapter/editorDataSource";
+import { LrcStudio } from "./LrcStudio";
 import "./editor.css";
 
-/**
- * Editor workspace (CapCut-style Pro mode).
- *
- * Ownership: @Himax94 (UI) / @vladlystsov (integration, contracts).
- * Everything inside web/src/editor/** belongs to the editor workstream; see
- * docs/EDITOR_UI_CONTRACT.md and web/src/editor/README.md before changing it.
- */
 export type EditorWorkspaceProps = {
   projectId: string;
   manifest: ProjectManifest;
-  onClose: () => void;
+  dataSource?: EditorDataSource;
   onManifest: (manifest: ProjectManifest) => void;
+  onClose: () => void;
   onChanged?: () => void;
 };
 
-const INSPECTOR_TABS = ["Track", "Lyrics", "Style", "Footage", "Render", "QA", "Promo"];
-const MOCK_TRACK_ID = "demo-track";
+type TimelineItem = {
+  id: string;
+  kind: "video" | "audio" | "subtitle";
+  trackId: string;
+  start: number;
+  end: number;
+  label: string;
+  assetId?: string;
+  subtitleIndex?: number;
+  payload?: Record<string, unknown>;
+};
 
-function formatClock(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const minutes = Math.floor(safe / 60);
-  const rest = safe - minutes * 60;
-  return `${String(minutes).padStart(2, "0")}:${rest.toFixed(1).padStart(4, "0")}`;
+type TimelineTrack = {
+  id: string;
+  name: string;
+  muted: boolean;
+  hidden: boolean;
+};
+
+const DEFAULT_STYLE: SubtitleStyle = {
+  font_family: "Arial",
+  font_size: 52,
+  color: "#FFFFFF",
+  outline_color: "#000000",
+  outline_width: 3,
+  shadow: 0,
+  box: false,
+  letter_spacing: 0,
+  safe_top: 0.08,
+  safe_bottom: 0.12,
+  animation: "none",
+  karaoke: false,
+};
+
+const INSPECTOR_TABS = ["Свойства", "Track", "Lyrics", "Style", "Footage", "Render", "QA", "Promo"];
+
+function fmtTime(sec: number): string {
+  const safe = Math.max(0, sec);
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function resultNumber(job: JobInfo, key: string): number | null {
-  const result = job.result;
-  if (!result || typeof result !== "object") return null;
-  const value = (result as Record<string, unknown>)[key];
-  return typeof value === "number" ? value : null;
-}
+function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
-export function EditorWorkspace({
-  projectId,
-  manifest,
-  onClose,
-  onManifest,
-  onChanged,
-}: EditorWorkspaceProps) {
-  const dataSource = useMemo(() => getEditorDataSource(), []);
-  const [tab, setTab] = useState<string>(manifest.track ? "Lyrics" : "Track");
-  const [refreshKey, setRefreshKey] = useState(0);
-
+export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, onClose, onChanged }: EditorWorkspaceProps) {
+  const ds = dataSource as EditorDataSource;
   const [trackId, setTrackId] = useState<string | null>(null);
   const [resolvingTrack, setResolvingTrack] = useState(true);
-
   const [footage, setFootage] = useState<FootageItem[]>([]);
   const [footageLoading, setFootageLoading] = useState(false);
   const [footageError, setFootageError] = useState<string | null>(null);
-
-  const [bundle, setBundle] = useState<EdlSaveResult | null>(null);
+  const [bundle, setBundle] = useState<EdlBundle | null>(null);
   const [edlLoading, setEdlLoading] = useState(false);
   const [edlError, setEdlError] = useState<string | null>(null);
-
   const [preview, setPreview] = useState<PreviewData | null>(null);
+  const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
+  const [tab, setTab] = useState<string>("Свойства");
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [playing, setPlaying] = useState(false);
+  const [playhead, setPlayhead] = useState(0);
+  const [zoom, setZoom] = useState(80); // px per second
+  const [tracks, setTracks] = useState<TimelineTrack[]>([
+    { id: "t-video", name: "Дорожка 1", muted: false, hidden: false },
+    { id: "t-subs", name: "Дорожка 2", muted: false, hidden: false },
+    { id: "t-audio", name: "Дорожка 3", muted: false, hidden: false },
+  ]);
+  const [itemTrackMap, setItemTrackMap] = useState<Record<string, string>>({});
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [proxyBusy, setProxyBusy] = useState(false);
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
-  const [dropNotice, setDropNotice] = useState<string | null>(null);
 
-  const handleTimelineDrop = async (lane: "video" | "audio" | "subs", e: DragEvent<HTMLDivElement>) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playTimer = useRef<number | null>(null);
+  const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
+
+  const renderQueue = useRenderQueue({ projectId, dataSource: ds, trackId, onManifest, onChanged });
+  const refresh = useCallback(() => setRefreshKey((v) => v + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setResolvingTrack(true);
+    void listTracks(projectId)
+      .then((result) => {
+        if (cancelled) return;
+        const fallback = result.tracks[result.tracks.length - 1]?.id ?? null;
+        setTrackId(result.active_track_id ?? fallback);
+      })
+      .catch(() => { if (!cancelled) setTrackId(null); })
+      .finally(() => { if (!cancelled) setResolvingTrack(false); });
+    return () => { cancelled = true; };
+  }, [projectId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setFootageLoading(true);
+    setFootageError(null);
+    void ds.listFootage(projectId)
+      .then((items) => { if (!cancelled) setFootage(items); })
+      .catch((err: unknown) => { if (!cancelled) setFootageError(errorText(err)); })
+      .finally(() => { if (!cancelled) setFootageLoading(false); });
+    return () => { cancelled = true; };
+  }, [projectId, ds, refreshKey]);
+
+  useEffect(() => {
+    if (!trackId) { setBundle(null); setPreview(null); return; }
+    let cancelled = false;
+    setEdlLoading(true);
+    setEdlError(null);
+    void ds.getEdl(trackId)
+      .then(async (result) => {
+        if (cancelled) return;
+        setBundle(result as EdlBundle);
+        try { const pd = await ds.getPreviewData(trackId); if (!cancelled) setPreview(pd); }
+        catch { if (!cancelled) setPreview(null); }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.code === "edl_not_found") { setBundle(null); setPreview(null); setEdlError(null); }
+        else setEdlError(errorText(err));
+      })
+      .finally(() => { if (!cancelled) setEdlLoading(false); });
+    return () => { cancelled = true; };
+  }, [trackId, ds, refreshKey]);
+
+  const duration = Math.max(0.1, bundle?.edl.duration_sec ?? manifest.track?.duration_sec ?? 12);
+  const events = preview?.subtitle_events ?? [];
+  const segments = bundle?.edl.video_tracks[0]?.segments ?? [];
+  const style: SubtitleStyle = selectedPreset?.config ?? DEFAULT_STYLE;
+  const [width, height] = manifest.settings.resolution;
+
+  const currentSegment = segments.find((s) => playhead >= s.timeline_start && playhead < s.timeline_end);
+  const currentProxyUrl = currentSegment && preview ? preview.proxy_urls[currentSegment.asset_id] : undefined;
+  const currentSource = currentSegment ? footage.find((it) => it.asset_id === currentSegment.asset_id)?.stream_url : undefined;
+  const previewVideoUrl = currentProxyUrl ?? currentSource ?? "";
+  const audioUrl = preview?.audio_url ?? "";
+
+  // Build timeline items
+  const items: TimelineItem[] = useMemo(() => {
+    const out: TimelineItem[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const id = `v-${i}-${seg.asset_id}`;
+      out.push({ id, kind: "video", trackId: itemTrackMap[id] ?? "t-video", start: seg.timeline_start, end: seg.timeline_end, label: footage.find(f => f.asset_id === seg.asset_id)?.name ?? `Клип ${i + 1}`, assetId: seg.asset_id });
+    }
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      const id = `s-${i}`;
+      out.push({ id, kind: "subtitle", trackId: itemTrackMap[id] ?? "t-subs", start: ev.start, end: ev.end, label: ev.text || "(пусто)", subtitleIndex: i });
+    }
+    if (audioUrl) {
+      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "t-audio", start: 0, end: duration, label: manifest.track?.title || "Аудио" });
+    }
+    return out;
+  }, [segments, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title]);
+
+  const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const muted = tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio"));
+    a.muted = muted;
+    if (Math.abs(a.currentTime - playhead) > 0.35) {
+      try { a.currentTime = clamp(playhead, 0, duration); } catch { /* ignore */ }
+    }
+  }, [playhead, tracks, items, duration]);
+
+  // Playback sync (single source of truth = video element when present)
+  useEffect(() => {
+    const v = videoRef.current;
+    const a = audioRef.current;
+    if (playing) { void v?.play().catch(() => undefined); void a?.play().catch(() => undefined); }
+    else { v?.pause(); a?.pause(); }
+  }, [playing, previewVideoUrl, audioUrl]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (playing) void v.play().catch(() => undefined);
+  }, [previewVideoUrl, playing]);
+
+
+
+  useEffect(() => {
+    if (!playing) return;
+    // fallback timer for when no video
+    if (previewVideoUrl) return;
+    playTimer.current = window.setInterval(() => {
+      setPlayhead((cur) => {
+        const next = cur + 0.05;
+        if (next >= duration) { setPlaying(false); return duration; }
+        return next;
+      });
+    }, 50);
+    return () => { if (playTimer.current) window.clearInterval(playTimer.current); playTimer.current = null; };
+  }, [playing, previewVideoUrl, duration]);
+
+  const onVideoTime = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const base = currentSegment?.timeline_start ?? 0;
+    const local = v.currentTime || 0;
+    const abs = base + local;
+    setPlayhead(clamp(abs, 0, duration));
+  };
+
+  const onVideoEnded = () => {
+    // if there is next segment, advancing playhead will switch source via render
+    const nextSeg = segments.find((s) => s.timeline_start > (currentSegment?.timeline_start ?? -1));
+    if (nextSeg) {
+      setPlayhead(nextSeg.timeline_start + 0.01);
+      return;
+    }
+    setPlaying(false);
+    setPlayhead(duration);
+  };
+
+  const seekTo = (sec: number) => {
+    const next = clamp(sec, 0, duration);
+    setPlayhead(next);
+    // if inside current segment, seek video element
+    const v = videoRef.current;
+    if (v && currentSegment && next >= currentSegment.timeline_start && next < currentSegment.timeline_end) {
+      v.currentTime = Math.max(0, next - currentSegment.timeline_start);
+    }
+  };
+
+  async function handleBuildProxy(): Promise<void> {
+    if (!trackId || proxyBusy) return;
+    setProxyBusy(true); setProxyError(null); setProxyNotice(null);
+    try {
+      const job = await ds.buildProxy(trackId);
+      if (job.status !== "done") throw new Error(job.error || `Proxy: ${job.status}`);
+      const count = typeof (job.result as any)?.count === "number" ? (job.result as any).count : 0;
+      setProxyNotice(`Proxy готово: ${count}`);
+      refresh();
+    } catch (err) { setProxyError(errorText(err)); }
+    finally { setProxyBusy(false); }
+  }
+
+  const addTrack = () => {
+    const n = tracks.length + 1;
+    setTracks((prev) => [...prev, { id: `t-${Date.now()}-${n}`, name: `Дорожка ${n}`, muted: false, hidden: false }]);
+  };
+  const toggleMute = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, muted: !t.muted } : t));
+  const toggleHide = (id: string) => setTracks((prev) => prev.map((t) => t.id === id ? { ...t, hidden: !t.hidden } : t));
+
+  const handleTimelineDrop = async (trackLaneId: string, e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    e.currentTarget.classList.remove("drag-over");
     const raw = e.dataTransfer.getData("application/x-acf-asset");
     const subRaw = e.dataTransfer.getData("application/x-acf-sub");
-    if (subRaw && lane === "subs") {
+    if (subRaw) {
       try {
-        const payload = JSON.parse(subRaw) as { index: number; start: number; end: number; text?: string };
-        const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
-        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const payload = JSON.parse(subRaw) as { id?: string; index: number; start: number; end: number; text?: string };
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
         const newStart = ratio * duration;
         const len = Math.max(0.2, payload.end - payload.start);
-        const newEnd = Math.min(duration, newStart + len);
-        const nextStart = Math.max(0, newEnd - len);
+        const nextStart = clamp(newStart, 0, Math.max(0, duration - len));
         const deltaSec = nextStart - payload.start;
-
+        const itemId = payload.id ?? `s-${payload.index}`;
+        setItemTrackMap((m) => ({ ...m, [itemId]: trackLaneId }));
         setPreview((prev) => {
           if (!prev) return prev;
-          const events = [...(prev.subtitle_events ?? [])];
-          const item = events[payload.index];
+          const evs = [...(prev.subtitle_events ?? [])];
+          const item = evs[payload.index];
           if (!item) return prev;
-          events[payload.index] = { ...item, start: nextStart, end: nextStart + len };
-          return { ...prev, subtitle_events: events };
+          evs[payload.index] = { ...item, start: nextStart, end: nextStart + len };
+          return { ...prev, subtitle_events: evs };
         });
-
         if (trackId) {
           try {
-            const bundle = await getTrackLyrics(trackId);
-            const doc = bundle.lyrics;
+            const bundleL = await getTrackLyrics(trackId);
+            const doc = bundleL.lyrics;
             const targetStartMs = Math.round(payload.start * 1000);
             const targetEndMs = Math.round(payload.end * 1000);
             const deltaMs = Math.round(deltaSec * 1000);
@@ -125,604 +320,317 @@ export function EditorWorkspace({
                 if (i !== matched) return line;
                 const shiftedStart = Math.max(0, line.start_ms + deltaMs);
                 const shiftedEnd = Math.max(shiftedStart + 100, line.end_ms + deltaMs);
-                const shiftedWords = (line.words ?? []).map((w) => ({
-                  ...w,
-                  start_ms: Math.max(0, w.start_ms + deltaMs),
-                  end_ms: Math.max(100, w.end_ms + deltaMs),
-                }));
+                const shiftedWords = (line.words ?? []).map((w) => ({ ...w, start_ms: Math.max(0, w.start_ms + deltaMs), end_ms: Math.max(100, w.end_ms + deltaMs) }));
                 return { ...line, start_ms: shiftedStart, end_ms: shiftedEnd, words: shiftedWords };
               });
               await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-              setDropNotice(`Субтитр сохранён: ${nextStart.toFixed(2)}с.`);
+              setDropNotice(`Субтитр сохранён: ${nextStart.toFixed(2)}с`);
               onChanged?.();
             } else {
-              setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с (не найдено совпадение в лирике для автосохранения).`);
+              setDropNotice(`Субтитр сдвинут в превью (совпадение в лирике не найдено для автосохранения).`);
             }
           } catch {
-            setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с (не удалось сохранить в лирику).`);
+            setDropNotice(`Субтитр сдвинут в превью (не удалось сохранить в лирику).`);
           }
-        } else {
-          setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с.`);
         }
-      } catch (err) {
-        setDropNotice(err instanceof Error ? err.message : "Не удалось переместить субтитр");
-      }
+      } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось переместить субтитр"); }
       return;
     }
     if (!raw) return;
     try {
       const payload = JSON.parse(raw) as { kind?: string; assetId?: string; name?: string };
-      if (lane === "video" && payload.kind === "video" && payload.assetId) {
-        if (!trackId) {
-          setDropNotice("Сначала выберите/создайте трек.");
-          return;
-        }
-        setDropNotice(`Добавляем клип «${payload.name ?? payload.assetId}» в монтаж...`);
-        await dataSource.patchFootage(projectId, payload.assetId, { excluded: false, favorite: true });
-        await dataSource.planFootage(trackId, { variant: 1, keep_locked: true, allow_fallback_background: false });
+      if (payload.kind === "video" && payload.assetId) {
+        if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
+        setDropNotice(`Добавляем клип «${payload.name ?? payload.assetId}»...`);
+        await ds.patchFootage(projectId, payload.assetId, { excluded: false, favorite: true });
+        await ds.planFootage(trackId, { variant: 1, keep_locked: true, allow_fallback_background: false });
         setDropNotice("Клип добавлен и план обновлён.");
-        setRefreshKey((v) => v + 1);
+        refresh();
         onChanged?.();
-      } else if (lane === "audio") {
-        setDropNotice("Аудио-дорожка привязана к активному треку проекта.");
       } else {
-        setDropNotice("Перетащите видео-клип из медиа-бина на дорожку video.");
+        setDropNotice("Этот тип элемента пока можно добавить через соответствующую панель.");
       }
-    } catch (err) {
-      setDropNotice(err instanceof Error ? err.message : "Не удалось обработать перетаскивание");
+    } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось обработать перетаскивание"); }
+  };
+
+  const onItemPointerDown = (e: React.PointerEvent, item: TimelineItem, mode: "move" | "resize-l" | "resize-r") => {
+    e.stopPropagation();
+    setSelectedItemId(item.id);
+    dragItemRef.current = { id: item.id, kind: item.kind, startX: e.clientX, origStart: item.start, origEnd: item.end, mode };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onItemPointerMove = (e: React.PointerEvent) => {
+    const drag = dragItemRef.current;
+    if (!drag) return;
+    const dxSec = (e.clientX - drag.startX) / Math.max(10, zoom);
+    if (drag.kind === "subtitle") {
+      setPreview((prev) => {
+        if (!prev) return prev;
+        const idx = parseInt(drag.id.replace("s-", ""), 10);
+        const evs = [...(prev.subtitle_events ?? [])];
+        const cur = evs[idx];
+        if (!cur) return prev;
+        let ns = drag.origStart;
+        let ne = drag.origEnd;
+        if (drag.mode === "move") { const len = drag.origEnd - drag.origStart; ns = clamp(drag.origStart + dxSec, 0, Math.max(0, duration - len)); ne = ns + len; }
+        if (drag.mode === "resize-l") { ns = clamp(drag.origStart + dxSec, 0, ne - 0.2); }
+        if (drag.mode === "resize-r") { ne = clamp(drag.origEnd + dxSec, ns + 0.2, duration); }
+        evs[idx] = { ...cur, start: ns, end: ne };
+        return { ...prev, subtitle_events: evs };
+      });
+    } else {
+      // local visual only for video/audio skeleton
+      setDropNotice("Перемещение/растягивание видео-сегментов пока локальное (скелет). Для точного монтажа используйте Storyboard.");
     }
   };
 
-  const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
-  const [playhead, setPlayhead] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [loop, setLoop] = useState(false);
-  const playTimer = useRef<number | null>(null);
-
-  const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
-
-  const renderQueue = useRenderQueue({
-    dataSource,
-    projectId,
-    trackId,
-    onManifest,
-    onChanged,
-  });
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      const editing = tag === "input" || tag === "textarea" || tag === "select";
-      const mod = event.ctrlKey || event.metaKey;
-      if (mod && event.key === "Enter") {
-        event.preventDefault();
-        void renderQueue.startRender();
-        return;
-      }
-      if (event.key === "Escape" && !editing) onClose();
-      if (event.key === " " && !editing && trackId) {
-        event.preventDefault();
-        setPlaying((value) => !value);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, trackId, renderQueue.startRender]);
-
-  // Resolve active track id (ProjectManifest.track summary has no id).
-  useEffect(() => {
-    let cancelled = false;
-    setResolvingTrack(true);
-    if (dataSource.mock) {
-      setTrackId(MOCK_TRACK_ID);
-      setResolvingTrack(false);
-      return;
-    }
-    void listTracks(projectId)
-      .then((result) => {
-        if (cancelled) return;
-        const fallback = result.tracks[result.tracks.length - 1]?.id ?? null;
-        setTrackId(result.active_track_id ?? fallback);
-      })
-      .catch(() => {
-        if (!cancelled) setTrackId(null);
-      })
-      .finally(() => {
-        if (!cancelled) setResolvingTrack(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, dataSource]);
-
-  // Footage pool.
-  useEffect(() => {
-    let cancelled = false;
-    setFootageLoading(true);
-    setFootageError(null);
-    void dataSource
-      .listFootage(projectId)
-      .then((items) => {
-        if (!cancelled) setFootage(items);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setFootageError(errorText(err));
-      })
-      .finally(() => {
-        if (!cancelled) setFootageLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, dataSource, refreshKey]);
-
-  // EDL + preview data for the active track.
-  useEffect(() => {
-    if (!trackId) {
-      setBundle(null);
-      setPreview(null);
-      return;
-    }
-    let cancelled = false;
-    setEdlLoading(true);
-    setEdlError(null);
-    setProxyNotice(null);
-    setProxyError(null);
-    void dataSource
-      .getEdl(trackId)
-      .then(async (result) => {
-        if (cancelled) return;
-        setBundle(result);
-        try {
-          const previewData = await dataSource.getPreviewData(trackId);
-          if (!cancelled) setPreview(previewData);
-        } catch {
-          if (!cancelled) setPreview(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.code === "edl_not_found") {
-          setBundle(null);
-          setPreview(null);
-          setEdlError(null);
-        } else {
-          setEdlError(errorText(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setEdlLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [trackId, dataSource, refreshKey]);
-
-  const duration = Math.max(0.1, bundle?.edl.duration_sec ?? manifest.track?.duration_sec ?? 12);
-
-  useEffect(() => {
-    if (!playing) return;
-    playTimer.current = window.setInterval(() => {
-      setPlayhead((current) => {
-        const next = current + 0.05;
-        if (next >= duration) {
-          if (loop) return 0;
-          setPlaying(false);
-          return duration;
-        }
-        return next;
-      });
-    }, 50);
-    return () => {
-      if (playTimer.current !== null) {
-        window.clearInterval(playTimer.current);
-        playTimer.current = null;
-      }
-    };
-  }, [playing, loop, duration]);
-
-  async function handleBuildProxy(): Promise<void> {
-    if (!trackId || proxyBusy) return;
-    setProxyBusy(true);
-    setProxyError(null);
-    setProxyNotice(null);
+  const onItemPointerUp = async (e: React.PointerEvent) => {
+    const drag = dragItemRef.current;
+    if (!drag) return;
+    dragItemRef.current = null;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (drag.kind !== "subtitle" || !trackId) return;
+    // persist subtitle timing
+    const idx = parseInt(drag.id.replace("s-", ""), 10);
+    const ev = (preview?.subtitle_events ?? [])[idx];
+    if (!ev) return;
     try {
-      const job = await dataSource.buildProxy(trackId);
-      if (job.status !== "done") {
-        throw new Error(job.error || `Сборка proxy завершилась: ${job.status}`);
+      const bundleL = await getTrackLyrics(trackId);
+      const doc = bundleL.lyrics;
+      const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
+      if (line) {
+        const nextLines = doc.lines.map((l) => {
+          if (l.index !== line.index) return l;
+          const start_ms = Math.round(ev.start * 1000);
+          const end_ms = Math.round(ev.end * 1000);
+          const words = (l.words ?? []).length === 1
+            ? [{ ...l.words[0], start_ms, end_ms }]
+            : (l.words ?? []).map((w) => {
+                const origSpan = Math.max(1, drag.origEnd - drag.origStart);
+                const relS = (w.start_ms / 1000 - drag.origStart) / origSpan;
+                const relE = (w.end_ms / 1000 - drag.origStart) / origSpan;
+                const ns = Math.round((ev.start + relS * (ev.end - ev.start)) * 1000);
+                const ne = Math.round((ev.start + relE * (ev.end - ev.start)) * 1000);
+                return { ...w, start_ms: Math.max(0, ns), end_ms: Math.max(ns + 50, ne) };
+              });
+          return { ...l, start_ms, end_ms, words };
+        });
+        await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+        setDropNotice("Тайминг субтитра сохранён.");
+        onChanged?.();
       }
-      const count = resultNumber(job, "count") ?? 0;
-      setProxyNotice(`Proxy-версии готовы: ${count}`);
-      refresh();
-    } catch (err) {
-      setProxyError(errorText(err));
-    } finally {
-      setProxyBusy(false);
+    } catch {
+      // keep local preview
     }
-  }
+  };
 
-  const track = manifest.track;
-  const [width, height] = manifest.settings.resolution;
-  const style: SubtitleStyle = selectedPreset?.config ?? DEFAULT_SUBTITLE_STYLE;
-  const events = preview?.subtitle_events ?? [];
-  const activeSubtitle =
-    events.find((event) => playhead >= event.start && playhead < event.end) ?? null;
-  const segments = bundle?.edl.video_tracks[0]?.segments ?? [];
-  const currentSegment = segments.find(
-    (segment) => playhead >= segment.timeline_start && playhead < segment.timeline_end,
-  );
-  const currentProxyUrl =
-    currentSegment && preview ? preview.proxy_urls[currentSegment.asset_id] : undefined;
-  const currentSource = currentSegment
-    ? footage.find((item) => item.asset_id === currentSegment.asset_id)?.stream_url
-    : undefined;
-  const previewVideoUrl = currentProxyUrl ?? currentSource ?? "";
-  const audioUrl = preview?.audio_url ?? "";
+  const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
 
   return (
-    <div className="editor-shell" role="dialog" aria-modal="true" aria-label="Редактор проекта">
-      <header className="editor-topbar">
-        <button type="button" className="editor-back" onClick={onClose}>
-          ← К проекту
-        </button>
-        <div className="editor-title">
-          <span className="editor-eyebrow">Редактор · Pro</span>
-          <strong>{manifest.name}</strong>
-          <span className="editor-slug">
-            {manifest.slug} · {projectId.slice(0, 8)}
-          </span>
+    <div className="editor-shell" aria-label="Редактор">
+      <div className="editor-topbar">
+        <div className="editor-topbar-left">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>← Назад</button>
+          <div className="editor-title">
+            <span className="editor-title-name">{manifest.name || "Проект"}</span>
+            <span className="editor-title-sub">{trackId ? `Трек активен` : "Трек не выбран"} · {Math.round(duration)}с</span>
+          </div>
         </div>
-        <div className="editor-badges">
-          {dataSource.mock && (
-            <span className="editor-badge editor-badge-demo">Демо-данные</span>
-          )}
-          <span className="editor-badge">rev {manifest.revision}</span>
-          <span className="editor-badge">
-            {width}×{height}
-          </span>
-          <span className="editor-badge">{manifest.settings.fps} fps</span>
-          {track?.bpm && <span className="editor-badge">{track.bpm} BPM</span>}
-          {track?.key && <span className="editor-badge">{track.key}</span>}
+        <div className="editor-topbar-right">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Обновить</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("Render")}>Экспорт / Render</button>
         </div>
-      </header>
-
-      <div className="editor-note">
-        M5: Render Queue с вариантами и QA_STRICT, QA-панель с метриками и контактным листом,
-        промо-план и экспорт (zip / Drive / Telegram). UI-трек ведёт <strong>@Himax94</strong> в{" "}
-        <code>web/src/editor/**</code>; контракт — <code>docs/EDITOR_UI_CONTRACT.md</code>.
       </div>
 
-      <div className="editor-body">
-        <MediaBin
-          projectId={projectId}
-          manifest={manifest}
-          dataSource={dataSource}
-          footage={footage}
-          loading={footageLoading}
-          error={footageError}
-          refreshKey={refreshKey}
-          onRefresh={refresh}
-          onManifest={onManifest}
-          onChanged={onChanged}
-        />
+      <div className="editor-main">
+        <aside className="editor-left" aria-label="Медиа">
+          <MediaBin
+            projectId={projectId}
+            manifest={manifest}
+            dataSource={ds}
+            footage={footage}
+            loading={footageLoading}
+            error={footageError}
+            refreshKey={refreshKey}
+            onRefresh={refresh}
+            onManifest={onManifest}
+            onChanged={onChanged}
+          />
+        </aside>
 
-        <section className="editor-stage" aria-label="Превью 9:16">
-          <div className="editor-stage-head">
-            <span>Превью 9:16</span>
-            <span className="editor-stage-meta">
-              {track?.genre || "жанр —"} · {track?.mood || "настроение —"}
-              {bundle ? ` · EDL v${bundle.version}` : ""}
-              {selectedPreset ? ` · ${selectedPreset.name}` : ""}
-            </span>
-          </div>
-          <div className="editor-phone">
-            <div
-              className="editor-safe editor-safe-top"
-              style={{ height: `${Math.min(45, (style.safe_top / 1920) * 100)}%` }}
-            >
-              safe zone · top {style.safe_top}
-            </div>
-            {previewVideoUrl ? (
-              <video
-                key={previewVideoUrl}
-                className="editor-phone-video"
-                src={previewVideoUrl}
-                muted
-                playsInline
-                preload="metadata"
-              />
-            ) : (
-              <div className="editor-phone-center">
-                <div className="editor-phone-hook">{track?.title || "Hook"}</div>
-                <div className="editor-phone-sub">
-                  {preview
-                    ? "Превью-сценарий готов · соберите proxy или воспроизведите"
-                    : "Соберите EDL, чтобы увидеть субтитры и обложку сцены"}
+        <section className="editor-center" aria-label="Превью">
+          <div className="editor-preview-wrap">
+            <div className="editor-preview-stage" style={{ aspectRatio: `${width} / ${height}` }}>
+              {previewVideoUrl ? (
+                <video
+                  ref={videoRef}
+                  className="editor-preview-video"
+                  src={previewVideoUrl}
+                  onTimeUpdate={onVideoTime}
+                  onEnded={onVideoEnded}
+                  onLoadedMetadata={onVideoTime}
+                  playsInline
+                  muted={tracks.find(t => t.id === 't-video')?.muted ?? false}
+                />
+              ) : (
+                <div className="editor-preview-empty">
+                  <div className="editor-preview-empty-title">Превью появится после плана/рендера</div>
+                  <div className="editor-preview-empty-sub">Соберите ролик в «Быстром ролике» или постройте EDL в Storyboard.</div>
                 </div>
-              </div>
-            )}
-            {activeSubtitle && (
-              <div
-                className={`editor-phone-subtitle${style.box ? " editor-phone-subtitle-box" : ""} editor-anim-${style.animation}`}
-                style={{
-                  bottom: `${Math.max(4, Math.min(48, (style.safe_bottom / 1920) * 100))}%`,
+              )}
+              {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
+                <div className="editor-sub-overlay" style={{
+                  left: "8%", right: "8%",
+                  bottom: `${Math.max(8, style.safe_bottom * 100)}%`,
+                  fontFamily: style.font_family,
+                  fontSize: `clamp(14px, ${Math.max(14, style.font_size / 3)}px, 34px)`,
                   color: style.color,
-                  fontFamily: `${style.font_family}, Inter, sans-serif`,
-                  fontSize: `${Math.max(11, Math.round(style.font_size * 0.34))}px`,
-                  fontWeight: style.karaoke ? 800 : 700,
-                  letterSpacing: `${style.letter_spacing * 0.1}px`,
-                  WebkitTextStroke:
-                    style.outline_width > 0
-                      ? `${Math.max(0.5, style.outline_width * 0.25)}px ${style.outline_color}`
-                      : undefined,
-                  textShadow: style.shadow > 0 ? `0 2px ${style.shadow}px rgba(0, 0, 0, 0.7)` : undefined,
-                }}
-              >
-                {activeSubtitle.text}
-              </div>
-            )}
-            {events.length > 0 && (
-              <div className="editor-phone-events" aria-label="События субтитров">
-                {events.slice(0, 6).map((event, index) => (
-                  <button
-                    key={`${event.start}-${index}`}
-                    type="button"
-                    className={`editor-phone-event${activeSubtitle === event ? " editor-phone-event-active" : ""}`}
-                    title={`${event.start.toFixed(1)}–${event.end.toFixed(1)} с`}
-                    onClick={() => setPlayhead(event.start)}
-                  >
-                    {event.text}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div
-              className="editor-safe editor-safe-bottom"
-              style={{ height: `${Math.min(45, (style.safe_bottom / 1920) * 100)}%` }}
-            >
-              safe zone · bottom {style.safe_bottom}
+                  textShadow: `0 0 ${style.outline_width}px ${style.outline_color}, 0 1px 2px rgba(0,0,0,.8)`,
+                }}>
+                  {activeSubtitle.text}
+                </div>
+              )}
             </div>
+            {audioUrl && <audio ref={audioRef} src={audioUrl} preload="auto" />}
           </div>
-          <div className="editor-transport">
-            <button
-              type="button"
-              className="editor-btn"
-              disabled={!trackId && !dataSource.mock}
-              onClick={() => setPlaying((value) => !value)}
-            >
-              {playing ? "⏸ Pause" : "▶ Play"}
-            </button>
-            <button
-              type="button"
-              className={`editor-btn${loop ? " editor-btn-active" : ""}`}
-              onClick={() => setLoop((value) => !value)}
-            >
-              Loop
-            </button>
-            <input
-              type="range"
-              className="editor-scrub"
-              min={0}
-              max={duration}
-              step={0.05}
-              value={Math.min(playhead, duration)}
-              aria-label="Позиция воспроизведения"
-              onChange={(event) => setPlayhead(Number(event.target.value))}
-            />
-            <span className="editor-transport-time">
-              {formatClock(playhead)} / {formatClock(duration)}
-            </span>
+
+          <div className="editor-player-bar">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => seekTo(0)}>⏮</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setPlaying((p) => !p)}>{playing ? "Пауза" : "Играть"}</button>
+            <div className="editor-time">{fmtTime(playhead)} / {fmtTime(duration)}</div>
+            <input className="editor-seek" type="range" min={0} max={duration} step={0.01} value={Math.min(playhead, duration)} onChange={(e) => seekTo(Number(e.target.value))} />
+            <button type="button" className={"btn btn-ghost btn-sm" + (proxyBusy ? " disabled" : "")} disabled={!trackId || proxyBusy || resolvingTrack} onClick={() => void handleBuildProxy()}>{proxyBusy ? "..." : "Proxy 540p"}</button>
+            {audioUrl && <span className="editor-audio-note" title={audioUrl}>🔊</span>}
           </div>
-          <div className="editor-stage-tools">
-            <button
-              type="button"
-              className="editor-chip-btn"
-              disabled={!trackId || proxyBusy || resolvingTrack}
-              onClick={() => void handleBuildProxy()}
-            >
-              {proxyBusy ? "Proxy…" : "Собрать proxy 540p"}
-            </button>
-            {audioUrl && (
-              <audio className="editor-audio-preview" src={audioUrl} controls preload="none" />
-            )}
-            {proxyNotice && <span className="editor-lrc-notice">{proxyNotice}</span>}
-            {proxyError && (
-              <span className="editor-lrc-error" role="alert">
-                {proxyError}
-              </span>
-            )}
-          </div>
+          {proxyNotice && <div className="editor-lrc-notice">{proxyNotice}</div>}
+          {proxyError && <div className="editor-lrc-error" role="alert">{proxyError}</div>}
+          {dropNotice && <div className="editor-lrc-notice">{dropNotice}</div>}
         </section>
 
-        <aside className="editor-inspector" aria-label="Инспектор">
-          <div className="editor-tabs" role="tablist" aria-label="Панели инспектора">
+        <aside className="editor-right" aria-label="Инспектор">
+          <div className="editor-tabs" role="tablist">
             {INSPECTOR_TABS.map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={tab === item}
-                className={`editor-tab${tab === item ? " editor-tab-active" : ""}`}
-                onClick={() => setTab(item)}
-              >
-                {item}
-              </button>
+              <button key={item} type="button" role="tab" aria-selected={tab === item}
+                className={`editor-tab${tab === item ? " editor-tab-active" : ""}`} onClick={() => setTab(item)}>{item}</button>
             ))}
           </div>
           <div className="editor-inspector-body">
+            {tab === "Свойства" && (
+              <div className="editor-inspector-block">
+                <div className="editor-section-title">Свойства элемента</div>
+                {selectedItem ? (
+                  <dl className="editor-kv">
+                    <div><dt>Тип</dt><dd>{selectedItem.kind}</dd></div>
+                    <div><dt>Название</dt><dd style={{overflow:"hidden",textOverflow:"ellipsis"}}>{selectedItem.label}</dd></div>
+                    <div><dt>Начало</dt><dd>{selectedItem.start.toFixed(2)} с</dd></div>
+                    <div><dt>Конец</dt><dd>{selectedItem.end.toFixed(2)} с</dd></div>
+                    <div><dt>Длительность</dt><dd>{Math.max(0, selectedItem.end - selectedItem.start).toFixed(2)} с</dd></div>
+                    {selectedItem.assetId && <div><dt>Asset</dt><dd style={{fontSize:11,opacity:.7}}>{selectedItem.assetId}</dd></div>}
+                  </dl>
+                ) : (
+                  <p className="editor-placeholder">Выберите элемент на таймлайне, чтобы увидеть свойства.</p>
+                )}
+                <div className="editor-section-title" style={{marginTop:12}}>Проект</div>
+                <dl className="editor-kv">
+                  <div><dt>Разрешение</dt><dd>{width}×{height}</dd></div>
+                  <div><dt>FPS</dt><dd>{manifest.settings.fps}</dd></div>
+                  <div><dt>Длительность</dt><dd>{duration.toFixed(2)} с</dd></div>
+                  <div><dt>EDL</dt><dd>{bundle ? `v${bundle.version}` : "нет"}</dd></div>
+                </dl>
+              </div>
+            )}
             {tab === "Track" && (
               <div className="editor-inspector-block">
                 <div className="editor-section-title">Track</div>
                 <dl className="editor-kv">
-                  <div>
-                    <dt>BPM</dt>
-                    <dd>{track?.bpm ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Key</dt>
-                    <dd>{track?.key ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Genre</dt>
-                    <dd>{track?.genre ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Mood</dt>
-                    <dd>{track?.mood ?? "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Analysis</dt>
-                    <dd>{manifest.analysis ? `v${manifest.analysis.version}` : "нет"}</dd>
-                  </div>
-                  <div>
-                    <dt>EDL</dt>
-                    <dd>{bundle ? `v${bundle.version}` : "—"}</dd>
-                  </div>
+                  <div><dt>BPM</dt><dd>{manifest.track?.bpm ?? "-"}</dd></div>
+                  <div><dt>Key</dt><dd>{manifest.track?.key ?? "-"}</dd></div>
+                  <div><dt>Genre</dt><dd>{manifest.track?.genre ?? "-"}</dd></div>
+                  <div><dt>Mood</dt><dd>{manifest.track?.mood ?? "-"}</dd></div>
                 </dl>
               </div>
             )}
-            {tab === "Lyrics" && (
-              <LrcStudio
-                projectId={projectId}
-                manifest={manifest}
-                onManifest={onManifest}
-                onChanged={onChanged}
-              />
-            )}
-            {tab === "Style" && (
-              <StylePanel
-                dataSource={dataSource}
-                selectedPresetId={selectedPreset?.id ?? null}
-                onSelectPreset={setSelectedPreset}
-                refreshKey={refreshKey}
-                onChanged={onChanged}
-              />
-            )}
-            {tab === "Footage" && (
-              <StoryboardPanel
-                trackId={trackId}
-                manifest={manifest}
-                dataSource={dataSource}
-                footage={footage}
-                bundle={bundle}
-                loading={edlLoading || resolvingTrack}
-                error={edlError}
-                onRefresh={refresh}
-                onManifest={onManifest}
-                onChanged={onChanged}
-              />
-            )}
-            {tab === "Render" && (
-              <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />
-            )}
-            {tab === "QA" && (
-              <QaPanel queue={renderQueue} dataSource={dataSource} onGotoTab={setTab} />
-            )}
-            {tab === "Promo" && (
-              <PromoPanel trackId={trackId} dataSource={dataSource} onChanged={onChanged} />
-            )}
+            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={onChanged} />}
+            {tab === "Style" && <StylePanel dataSource={ds} selectedPresetId={selectedPreset?.id ?? null} onSelectPreset={setSelectedPreset} refreshKey={refreshKey} onChanged={onChanged} />}
+            {tab === "Footage" && <StoryboardPanel trackId={trackId} manifest={manifest} dataSource={ds} footage={footage} bundle={bundle} loading={edlLoading || resolvingTrack} error={edlError} onRefresh={refresh} onManifest={onManifest} onChanged={onChanged} />}
+            {tab === "Render" && <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />}
+            {tab === "QA" && <QaPanel queue={renderQueue} dataSource={ds} onGotoTab={setTab} />}
+            {tab === "Promo" && <PromoPanel trackId={trackId} dataSource={ds} onChanged={onChanged} />}
           </div>
         </aside>
       </div>
 
-      <section className="editor-timeline" aria-label="Таймлайн">
+      <section className="editor-timeline editor-timeline-capcut" aria-label="Таймлайн">
         <div className="editor-timeline-head">
-          <span>Таймлайн</span>
-          <span className="editor-stage-meta">
-            {bundle
-              ? `EDL v${bundle.version} · ${segments.length} сцен · ${events.length} субтитров · seed ${bundle.edl.seed ?? "—"}`
-              : "LRC Studio · EDL · субтитры"}
-          </span>
-        </div>
-        {dropNotice && <div className="editor-lrc-notice editor-spaced">{dropNotice}</div>}
-        <div className="editor-ruler" aria-hidden="true">
-          {Array.from({ length: 13 }, (_, index) => (
-            <span key={index}>{formatClock((index * duration) / 12)}</span>
-          ))}
-        </div>
-        <div className="editor-lanes">
-          <div className="editor-lane">
-            <span className="editor-lane-label">audio</span>
-            <div className="editor-lane-track editor-lane-audio" onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("audio", e); }}>
-              {audioUrl ? (
-                <span>Аудио-дорожка · {duration.toFixed(1)} с</span>
-              ) : (
-                <span>Волна + бит-сетка</span>
-              )}
-            </div>
+          <div className="editor-timeline-head-left">
+            <span>Таймлайн</span>
+            <span className="editor-stage-meta">{segments.length} видео · {events.length} субтитров · {fmtTime(duration)}</span>
           </div>
-          <div className="editor-lane">
-            <span className="editor-lane-label">cuts</span>
-            <div className="editor-lane-track editor-lane-cuts">
-              {segments.length === 0 ? (
-                <span>Каты по битам</span>
-              ) : (
-                segments.map((segment, index) => (
-                  <span
-                    key={`${segment.timeline_start}-${index}`}
-                    className="editor-cut-tick"
-                    style={{ left: `${(segment.timeline_start / duration) * 100}%` }}
-                    title={`${segment.timeline_start.toFixed(2)} с`}
-                  />
-                ))
-              )}
-            </div>
+          <div className="editor-timeline-head-right">
+            <label className="editor-zoom-label">Масштаб
+              <input type="range" min={30} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
+            </label>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={addTrack}>+ Дорожка</button>
           </div>
-          <div className="editor-lane">
-            <span className="editor-lane-label">subs</span>
-            <div className="editor-lane-track editor-lane-subs" onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("subs", e); }}>
-              {events.length === 0 ? (
-                <span>Субтитры и хук</span>
-              ) : (
-                events.map((event, index) => (
-                  <span
-                    key={`${event.start}-${index}`}
-                    className="editor-timeline-clip editor-timeline-clip-sub"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        "application/x-acf-sub",
-                        JSON.stringify({ index, start: event.start, end: event.end, text: event.text }),
+        </div>
+        <div className="editor-timeline-scroll">
+          <div className="editor-ruler" style={{ marginLeft: 120, width: Math.max(600, duration * zoom) }}>
+            {Array.from({ length: Math.max(1, Math.floor(duration / 2)) + 1 }, (_, i) => {
+              const sec = i * 2;
+              return <span key={i} style={{ left: sec * zoom, position: "absolute" }}>{fmtTime(sec)}</span>;
+            })}
+          </div>
+          <div className="editor-tracks" style={{ width: Math.max(600, duration * zoom + 120) }}>
+            {tracks.map((tr) => {
+              const trackItems = items.filter((it) => it.trackId === tr.id);
+              return (
+                <div key={tr.id} className={"editor-track-row" + (tr.hidden ? " is-hidden" : "")}>
+                  <div className="editor-track-controls">
+                    <span className="editor-track-name" title={tr.name}>{tr.name}</span>
+                    <div className="editor-track-btns">
+                      <button type="button" className={"editor-track-btn" + (tr.muted ? " is-off" : "")} title="Mute" onClick={() => toggleMute(tr.id)}>M</button>
+                      <button type="button" className={"editor-track-btn" + (tr.hidden ? " is-off" : "")} title="Hide" onClick={() => toggleHide(tr.id)}>H</button>
+                    </div>
+                  </div>
+                  <div
+                    className="editor-track-lane"
+                    style={{ width: Math.max(600, duration * zoom) }}
+                    onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }}
+                    onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")}
+                    onDrop={(e) => void handleTimelineDrop(tr.id, e)}
+                    onClick={(e) => {
+                      const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+                      seekTo(((e.clientX - rect.left) / Math.max(1, rect.width)) * duration);
+                    }}
+                  >
+                    {trackItems.map((it) => {
+                      const left = it.start * zoom;
+                      const w = Math.max(8, (it.end - it.start) * zoom);
+                      const selected = selectedItemId === it.id;
+                      return (
+                        <div
+                          key={it.id}
+                          className={`editor-clip editor-clip-${it.kind}${selected ? " is-selected" : ""}`}
+                          style={{ left, width: w }}
+                          title={it.label}
+                          onPointerDown={(e) => onItemPointerDown(e, it, "move")}
+                          onPointerMove={onItemPointerMove}
+                          onPointerUp={(e) => void onItemPointerUp(e)}
+                          onClick={(e) => { e.stopPropagation(); setSelectedItemId(it.id); setTab("Свойства"); }}
+                        >
+                          <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => onItemPointerDown(e, it, "resize-l")} />
+                          <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
+                          {it.kind === "video" && <span className="editor-clip-filmstrip" aria-hidden="true" />}
+                          <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => onItemPointerDown(e, it, "resize-r")} />
+                        </div>
                       );
-                      e.dataTransfer.effectAllowed = "move";
-                    }}
-                    style={{
-                      left: `${(event.start / duration) * 100}%`,
-                      width: `${Math.max(1, ((event.end - event.start) / duration) * 100)}%`,
-                    }}
-                    title={`${event.start.toFixed(2)}–${event.end.toFixed(2)} с: ${event.text} (перетащите для сдвига)`}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-          <div className="editor-lane">
-            <span className="editor-lane-label">video</span>
-            <div className="editor-lane-track editor-lane-video" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("video", e); }}>
-              {segments.length === 0 ? (
-                <span>Видео-сегменты EDL</span>
-              ) : (
-                segments.map((segment, index) => {
-                  const clip = footage.find((item) => item.asset_id === segment.asset_id);
-                  const active =
-                    currentSegment && currentSegment.timeline_start === segment.timeline_start;
-                  return (
-                    <span
-                      key={`${segment.asset_id}-${index}`}
-                      className={`editor-timeline-clip editor-timeline-clip-video${active ? " editor-timeline-clip-active" : ""}`}
-                      style={{
-                        left: `${(segment.timeline_start / duration) * 100}%`,
-                        width: `${Math.max(1.5, ((segment.timeline_end - segment.timeline_start) / duration) * 100)}%`,
-                      }}
-                      title={`${clip?.name ?? segment.asset_id} · ${segment.timeline_start.toFixed(1)}–${segment.timeline_end.toFixed(1)} с`}
-                    >
-                      {clip?.name ?? `#${index + 1}`}
-                    </span>
-                  );
-                })
-              )}
-            </div>
+                    })}
+                    <div className="editor-playhead" style={{ left: playhead * zoom }} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
