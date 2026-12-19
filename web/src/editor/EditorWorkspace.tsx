@@ -10,7 +10,7 @@ import { StoryboardPanel } from "./StoryboardPanel";
 import { StylePanel } from "./StylePanel";
 import { useRenderQueue } from "./useRenderQueue";
 import { errorText, type StylePreset, type SubtitleStyle } from "./editorApi";
-import type { EditorDataSource } from "./adapter/editorDataSource";
+import { getEditorDataSource, type EditorDataSource } from "./adapter/editorDataSource";
 import { LrcStudio } from "./LrcStudio";
 import "./editor.css";
 
@@ -69,7 +69,7 @@ function fmtTime(sec: number): string {
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
 export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, onClose, onChanged }: EditorWorkspaceProps) {
-  const ds = dataSource as EditorDataSource;
+  const ds = dataSource ?? getEditorDataSource();
   const [trackId, setTrackId] = useState<string | null>(null);
   const [resolvingTrack, setResolvingTrack] = useState(true);
   const [footage, setFootage] = useState<FootageItem[]>([]);
