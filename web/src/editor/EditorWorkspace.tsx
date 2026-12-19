@@ -1112,6 +1112,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
                             setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, start:v}; return {...prev, subtitle_events:evs}; });
                           }
+                          if (selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
+                            setBundle((prev) => {
+                              if (!prev) return prev;
+                              const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                              const vt = prev.edl.video_tracks?.[ti]; const seg = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                              const nextSeg = { ...seg, timeline_start: v, in: Math.max(0, seg.in + (v - seg.timeline_start)) };
+                              const segs = [...vt.segments]; segs[si] = nextSeg; const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                              const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                            });
+                          }
                         }} />
                     </label>
                     <label className="editor-prop-row"><span>Конец (с)</span>
@@ -1121,6 +1131,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           const v = clamp(Number(e.target.value || 0), selectedItem.start + 0.1, duration);
                           if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
                             setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, end:v}; return {...prev, subtitle_events:evs}; });
+                          }
+                          if (selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
+                            setBundle((prev) => {
+                              if (!prev) return prev;
+                              const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                              const vt = prev.edl.video_tracks?.[ti]; const seg = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                              const nextSeg = { ...seg, timeline_end: v, out: Math.max(seg.in + 0.1, seg.out + (v - seg.timeline_end)) };
+                              const segs = [...vt.segments]; segs[si] = nextSeg; const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                              const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                            });
                           }
                         }} />
                     </label>
@@ -1147,6 +1167,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           onChanged?.();
                         } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг"); }
                       }}>Сохранить тайминг</button>
+                    )}
+                    {selectedItem.kind === "video" && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        if (!trackId || !bundleRef.current?.edl) return;
+                        try {
+                          await ds.saveEdl(trackId, bundleRef.current.edl);
+                          setDropNotice("Тайминг видео-сегмента сохранён.");
+                          onChanged?.();
+                        } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                      }}>Сохранить тайминг видео</button>
                     )}
                     {selectedItem.assetId && <div className="editor-prop-row"><span>Asset</span><span style={{fontSize:11,opacity:.7,wordBreak:"break-all"}}>{selectedItem.assetId}</span></div>}
                   </div>
