@@ -35,6 +35,7 @@ from app.footage.handler import (
     make_preview_proxy_handler,
 )
 from app.jobs.runtime import JobRuntime
+from app.lyrics.handler import make_transcribe_lyrics_handler
 from app.paths import bundle_root
 from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
@@ -94,6 +95,7 @@ def create_app(
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,
             ),
+            "transcribe_lyrics": make_transcribe_lyrics_handler(),
             "render_video": make_render_video_handler(
                 cipher=cipher,
                 oauth=oauth_client,

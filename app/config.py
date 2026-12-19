@@ -78,6 +78,16 @@ class Settings(BaseSettings):
     genre_classifier: str = Field(
         default="heuristic", validation_alias=_env("GENRE_CLASSIFIER")
     )
+    lyrics_transcriber: str = Field(
+        default="draft", validation_alias=_env("LYRICS_TRANSCRIBER")
+    )
+    whisper_model_path: str | None = Field(
+        default=None, validation_alias=_env("WHISPER_MODEL_PATH")
+    )
+    whisper_device: str = Field(default="auto", validation_alias=_env("WHISPER_DEVICE"))
+    whisper_compute_type: str = Field(
+        default="int8", validation_alias=_env("WHISPER_COMPUTE_TYPE")
+    )
     max_upload_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
     jobs_inline: bool = False
     job_poll_interval: float = Field(default=0.25, gt=0)

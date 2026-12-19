@@ -452,3 +452,85 @@ class LyricsService:
             bump_version=False,
         )
         return normalized, normalized.flags, issues_from_flags(normalized.flags)
+
+    # ------------------------------------------------------------------ transcribe
+    def transcribe(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        track_id: str,
+        provider: str | None = None,
+        duration_limit_sec: float | None = None,
+        sync: bool = True,
+    ) -> LyricsBundle:
+        from app.lyrics.transcribe import TranscribeInput, get_transcriber
+
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self._project_dir(user, project)
+        existing = self._read_document(project_dir, track.id)
+
+        # resolve audio path
+        from app.db.models import Asset
+
+        asset = self.tracks.db.get(Asset, track.asset_id)  # type: ignore[attr-defined]
+        if asset is None:
+            raise LyricsValidationError("Аудио-ассет трека не найден")
+        audio_path = (self.settings.workspace_root / str(asset.local_path)).resolve()
+        if not audio_path.is_file():
+            # try cache by sha256
+            cached = (self.settings.workspace_root / "cache" / str(asset.sha256)).resolve()
+            if cached.is_file():
+                audio_path = cached
+            else:
+                raise LyricsValidationError("Локальный аудиофайл трека не найден")
+
+        # gather analysis sections for draft/fallback
+        sections: list[dict[str, Any]] = []
+        try:
+            analysis, _p, _v, _w = self.tracks.analysis_bundle(user=user, project=project, track=track)
+            sections = [
+                {"label": s.label, "start": float(s.start), "end": float(s.end)}
+                for s in (analysis.sections or [])
+            ]
+        except Exception:
+            sections = []
+
+        duration = float(track.duration_sec or 30.0)
+        if duration_limit_sec is not None:
+            duration = min(duration, max(5.0, float(duration_limit_sec)))
+
+        transcriber = get_transcriber(provider, self.settings)
+        document = transcriber.transcribe(
+            TranscribeInput(
+                track_id=track.id,
+                audio_path=audio_path,
+                duration_sec=duration,
+                language=track.language or "ru",
+                sections=sections,
+            ),
+            settings=self.settings,
+        )
+
+        normalized = normalize_document(
+            document,
+            track_id=track.id,
+            existing=existing,
+            bump_version=True,
+        )
+        lrc_text = self._write_document(project_dir, track, normalized, existing=existing)
+        manifest, outcome = self._update_manifest(
+            user=user,
+            workspace=workspace,
+            project=project,
+            track=track,
+            document=normalized,
+            sync=sync,
+        )
+        return LyricsBundle(
+            document=normalized,
+            lrc=lrc_text,
+            path=lyrics_json_rel_path(track.id),
+            manifest=manifest,
+            sync=outcome,
+        )
