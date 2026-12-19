@@ -625,6 +625,26 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const payload = JSON.parse(raw) as { kind?: string; assetId?: string; name?: string };
       if (payload.kind === "video" && payload.assetId) {
         if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
+        const dstMatch = trackLaneId.match(/^vtrack-(\d+)$/);
+        const dstTi = dstMatch ? parseInt(dstMatch[1], 10) : 0;
+        if (dstTi > 0 && bundleRef.current?.edl) {
+          const edl = bundleRef.current.edl;
+          const vt = edl.video_tracks[dstTi];
+          if (!vt) { setDropNotice("Дорожка не найдена."); return; }
+          const durClip = 3;
+          const start = clamp(playhead, 0, Math.max(0, duration - 0.2));
+          const end = clamp(start + durClip, start + 0.2, duration);
+          const overlaps = vt.segments.some((ss) => start < ss.timeline_end - 1e-6 && end > ss.timeline_start + 1e-6);
+          if (overlaps) { setDropNotice("На этой дорожке уже есть сегмент в этом месте."); return; }
+          const newSeg = { asset_id: payload.assetId, in: 0, out: Math.max(0.2, end - start), timeline_start: start, timeline_end: end, speed: 1, zoom: null, transition: "cut" as const };
+          const nextTracks = [...edl.video_tracks];
+          nextTracks[dstTi] = { ...vt, segments: [...vt.segments, newSeg].sort((a,b)=>a.timeline_start-b.timeline_start) };
+          const next = { ...(bundleRef.current ?? bundle)!, edl: { ...edl, video_tracks: nextTracks } };
+          setBundle(next); bundleRef.current = next;
+          try { await ds.saveEdl(trackId, next.edl); setDropNotice(`Клип добавлен на overlay-дорожку (${vt.name || `Видео ${dstTi+1}`}).`); onChanged?.(); }
+          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+          return;
+        }
         setDropNotice(`Добавляем клип «${payload.name ?? payload.assetId}»...`);
         await ds.patchFootage(projectId, payload.assetId, { excluded: false, favorite: true });
         await ds.planFootage(trackId, { variant: 1, keep_locked: true, allow_fallback_background: false });
@@ -632,6 +652,20 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         refresh();
         onChanged?.();
       } else if (payload.kind === "audio" && payload.assetId) {
+        const dstMatch = trackLaneId.match(/^atrack-(\d+)$/);
+        const dstAi = dstMatch ? parseInt(dstMatch[1], 10) : -1;
+        if (dstAi > 0 && bundleRef.current?.edl && trackId) {
+          const edl = bundleRef.current.edl;
+          const nextAudio = [...(edl.audio_tracks ?? [])];
+          const item = { asset_id: payload.assetId, in: 0, out: Math.max(0.2, duration), timeline_start: 0, timeline_end: Math.max(0.2, duration), fade_in: 0, fade_out: 0, loudness_lufs: -14 };
+          const idx = dstAi - 1;
+          if (idx < nextAudio.length) nextAudio[idx] = item; else nextAudio.push(item);
+          const next = { ...(bundleRef.current ?? bundle)!, edl: { ...edl, audio_tracks: nextAudio } };
+          setBundle(next); bundleRef.current = next;
+          try { await ds.saveEdl(trackId, next.edl); setDropNotice("Аудио добавлено на дополнительную аудио-дорожку EDL."); onChanged?.(); }
+          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+          return;
+        }
         setDropNotice(`Устанавливаем аудио «${payload.name ?? payload.assetId}» как активный трек...`);
         const created = await createTrack(projectId, { asset_id: payload.assetId });
         if (created.manifest) onManifest(created.manifest);
