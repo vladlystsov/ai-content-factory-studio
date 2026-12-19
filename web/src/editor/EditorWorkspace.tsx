@@ -68,6 +68,57 @@ function fmtTime(sec: number): string {
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
+function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; outSec: number }) {
+  const [shots, setShots] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!src) { setShots([]); return; }
+    const video = document.createElement("video");
+    video.muted = true;
+    video.preload = "auto";
+    video.playsInline = true;
+    video.src = src;
+    const dur = Math.max(0.1, outSec - inSec);
+    const count = 6;
+    const times = Array.from({ length: count }, (_, i) => inSec + (i / Math.max(1, count - 1)) * Math.max(0, dur - 0.05));
+    const out: string[] = [];
+    const canvas = document.createElement("canvas");
+    canvas.width = 96; canvas.height = 160;
+    const ctx = canvas.getContext("2d");
+    const seek = (t: number) => new Promise<void>((resolve) => {
+      const done = () => { video.removeEventListener("seeked", done); resolve(); };
+      video.addEventListener("seeked", done, { once: true });
+      try { video.currentTime = Math.max(0, t); } catch { done(); }
+    });
+    void (async () => {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          video.addEventListener("loadedmetadata", () => resolve(), { once: true });
+          video.addEventListener("error", () => reject(new Error("video")), { once: true });
+        });
+        for (const t of times) {
+          if (cancelled) break;
+          await seek(t);
+          if (!ctx) break;
+          const w = video.videoWidth || 96;
+          const h = video.videoHeight || 160;
+          const scale = Math.max(canvas.width / w, canvas.height / h);
+          const dw = w * scale; const dh = h * scale;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(video, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+          out.push(canvas.toDataURL("image/jpeg", 0.45));
+        }
+        if (!cancelled) setShots(out);
+      } catch {
+        if (!cancelled) setShots([]);
+      }
+    })();
+    return () => { cancelled = true; video.removeAttribute("src"); video.load(); };
+  }, [src, inSec, outSec]);
+  if (shots.length === 0) return <span className="editor-clip-filmstrip" aria-hidden="true" />;
+  return <span className="editor-clip-filmstrip editor-clip-filmstrip-real" aria-hidden="true">{shots.map((s, i) => (<img key={i} src={s} alt="" />))}</span>;
+}
+
 export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, onClose, onChanged }: EditorWorkspaceProps) {
   const ds = dataSource ?? getEditorDataSource();
   const [trackId, setTrackId] = useState<string | null>(null);
@@ -76,9 +127,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [footageLoading, setFootageLoading] = useState(false);
   const [footageError, setFootageError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<EdlBundle | null>(null);
+  const bundleRef = useRef<EdlBundle | null>(null);
+  useEffect(() => { bundleRef.current = bundle; }, [bundle]);
   const [edlLoading, setEdlLoading] = useState(false);
   const [edlError, setEdlError] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewData | null>(null);
+  const previewRef = useRef<PreviewData | null>(null);
+  useEffect(() => { previewRef.current = preview; }, [preview]);
   const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
   const [tab, setTab] = useState<string>("Свойства");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -413,6 +468,43 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
+  const updateVideoSegmentLocal = (itemId: string, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const segIndex = parseInt(itemId.split("-")[1] || "-1", 10);
+      const vt = prev.edl.video_tracks?.[0];
+      if (!vt || !vt.segments[segIndex]) return prev;
+      const seg = vt.segments[segIndex];
+      const origStart = dragItemRef.current?.origStart ?? seg.timeline_start;
+      const origEnd = dragItemRef.current?.origEnd ?? seg.timeline_end;
+      const minDur = 0.2;
+      let ns = origStart;
+      let ne = origEnd;
+      if (mode === "move") {
+        const len = origEnd - origStart;
+        ns = clamp(origStart + dxSec, 0, Math.max(0, duration - len));
+        ne = ns + len;
+      } else if (mode === "resize-l") {
+        ns = clamp(origStart + dxSec, 0, ne - minDur);
+      } else if (mode === "resize-r") {
+        ne = clamp(origEnd + dxSec, ns + minDur, duration);
+      }
+      const newSeg = { ...seg, timeline_start: ns, timeline_end: ne };
+      if (mode === "resize-r") {
+        const delta = ne - origEnd;
+        newSeg.out = Math.max((seg.in ?? 0) + 0.1, (seg.out ?? 0) + delta);
+      } else if (mode === "resize-l") {
+        const delta = ns - origStart;
+        const newIn = (seg.in ?? 0) + delta;
+        if (newIn >= 0) newSeg.in = newIn;
+        else { newSeg.in = 0; newSeg.timeline_start = seg.timeline_start - (seg.in ?? 0); }
+      }
+      const segmentsNext = [...vt.segments];
+      segmentsNext[segIndex] = newSeg;
+      return { ...prev, edl: { ...prev.edl, video_tracks: [{ ...vt, segments: segmentsNext }] } };
+    });
+  };
+
   const onItemPointerMove = (e: React.PointerEvent) => {
     const drag = dragItemRef.current;
     if (!drag) return;
@@ -432,9 +524,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         evs[idx] = { ...cur, start: ns, end: ne };
         return { ...prev, subtitle_events: evs };
       });
-    } else {
-      // local visual only for video/audio skeleton
-      setDropNotice("Перемещение/растягивание видео-сегментов пока локальное (скелет). Для точного монтажа используйте Storyboard.");
+    } else if (drag.kind === "video") {
+      updateVideoSegmentLocal(drag.id, drag.mode, dxSec);
     }
   };
 
@@ -443,38 +534,50 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (!drag) return;
     dragItemRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-    if (drag.kind !== "subtitle" || !trackId) return;
-    // persist subtitle timing
-    const idx = parseInt(drag.id.replace("s-", ""), 10);
-    const ev = (preview?.subtitle_events ?? [])[idx];
-    if (!ev) return;
-    try {
-      const bundleL = await getTrackLyrics(trackId);
-      const doc = bundleL.lyrics;
-      const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
-      if (line) {
-        const nextLines = doc.lines.map((l) => {
-          if (l.index !== line.index) return l;
-          const start_ms = Math.round(ev.start * 1000);
-          const end_ms = Math.round(ev.end * 1000);
-          const words = (l.words ?? []).length === 1
-            ? [{ ...l.words[0], start_ms, end_ms }]
-            : (l.words ?? []).map((w) => {
-                const origSpan = Math.max(1, drag.origEnd - drag.origStart);
-                const relS = (w.start_ms / 1000 - drag.origStart) / origSpan;
-                const relE = (w.end_ms / 1000 - drag.origStart) / origSpan;
-                const ns = Math.round((ev.start + relS * (ev.end - ev.start)) * 1000);
-                const ne = Math.round((ev.start + relE * (ev.end - ev.start)) * 1000);
-                return { ...w, start_ms: Math.max(0, ns), end_ms: Math.max(ns + 50, ne) };
-              });
-          return { ...l, start_ms, end_ms, words };
-        });
-        await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-        setDropNotice("Тайминг субтитра сохранён.");
-        onChanged?.();
+
+    if (drag.kind === "subtitle" && trackId) {
+      const idx = parseInt(drag.id.replace("s-", ""), 10);
+      const ev = (previewRef.current?.subtitle_events ?? [])[idx];
+      if (!ev) return;
+      try {
+        const bundleL = await getTrackLyrics(trackId);
+        const doc = bundleL.lyrics;
+        const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
+        if (line) {
+          const nextLines = doc.lines.map((l) => {
+            if (l.index !== line.index) return l;
+            const start_ms = Math.round(ev.start * 1000);
+            const end_ms = Math.round(ev.end * 1000);
+            const words = (l.words ?? []).length === 1
+              ? [{ ...l.words[0], start_ms, end_ms }]
+              : (l.words ?? []).map((w) => {
+                  const origSpan = Math.max(1, drag.origEnd - drag.origStart);
+                  const relS = (w.start_ms / 1000 - drag.origStart) / origSpan;
+                  const relE = (w.end_ms / 1000 - drag.origStart) / origSpan;
+                  const ns = Math.round((ev.start + relS * (ev.end - ev.start)) * 1000);
+                  const ne = Math.round((ev.start + relE * (ev.end - ev.start)) * 1000);
+                  return { ...w, start_ms: Math.max(0, ns), end_ms: Math.max(ns + 50, ne) };
+                });
+            return { ...l, start_ms, end_ms, words };
+          });
+          await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+          setDropNotice("Тайминг субтитра сохранён.");
+          onChanged?.();
+        }
+      } catch {
+        // keep local preview
       }
-    } catch {
-      // keep local preview
+      return;
+    }
+
+    if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
+      try {
+        await ds.saveEdl(trackId, bundleRef.current.edl);
+        setDropNotice("Видео-сегмент сохранён в EDL.");
+        onChanged?.();
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
+      }
     }
   };
 
@@ -702,6 +805,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       const left = it.start * zoom;
                       const w = Math.max(8, (it.end - it.start) * zoom);
                       const selected = selectedItemId === it.id;
+                      const segIndex = it.kind === "video" ? parseInt(it.id.split("-")[1] || "-1", 10) : -1;
+                      const seg = segIndex >= 0 ? segments[segIndex] : undefined;
+                      const src = seg ? (preview?.proxy_urls?.[seg.asset_id] || footage.find((f) => f.asset_id === seg.asset_id)?.stream_url || "") : "";
                       return (
                         <div
                           key={it.id}
@@ -720,7 +826,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                         >
                           <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
-                          {it.kind === "video" && <span className="editor-clip-filmstrip" aria-hidden="true" />}
+                          {it.kind === "video" && seg && <VideoFilmstrip src={src} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
+                          {it.kind === "video" && !seg && <span className="editor-clip-filmstrip" aria-hidden="true" />}
                           <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-r"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                         </div>
                       );

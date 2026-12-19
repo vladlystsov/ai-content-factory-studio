@@ -2002,3 +2002,7 @@
 .editor-lib-meta { min-width:0; }
 .editor-lib-title { font-size:11px; color:#e7e7ea; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .editor-lib-sub { font-size:10px; color:#9aa0a6; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+.editor-clip-filmstrip-real { display:flex; gap:0; }
+.editor-clip-filmstrip-real img { flex:1 1 0; min-width:0; height:100%; object-fit:cover; opacity:.72; border-right:1px solid rgba(0,0,0,.35); }
+.editor-clip-label { pointer-events:none; }
