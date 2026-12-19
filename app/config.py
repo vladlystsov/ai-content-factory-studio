@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     whisper_compute_type: str = Field(
         default="int8", validation_alias=_env("WHISPER_COMPUTE_TYPE")
     )
+    vosk_model_path: str | None = Field(
+        default=None, validation_alias=_env("VOSK_MODEL_PATH")
+    )
     max_upload_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
     jobs_inline: bool = False
     job_poll_interval: float = Field(default=0.25, gt=0)
