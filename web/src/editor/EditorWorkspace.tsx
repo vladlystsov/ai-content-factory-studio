@@ -326,17 +326,17 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const activeOverlays = useMemo(() => {
     if (previewMode === "render" && renderedVideoUrl) return [];
-    const out: Array<{ id: string; src: string; inSec: number; start: number; end: number }> = [];
+    const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number }> = [];
     for (let ti = 1; ti < videoTracks.length; ti++) {
       const trackUiId = `vtrack-${ti}`;
       const hidden = tracks.find((t) => t.id === trackUiId)?.hidden;
       if (hidden) continue;
       for (let si = 0; si < (videoTracks[ti].segments ?? []).length; si++) {
-        const seg = videoTracks[ti].segments[si];
+        const seg = videoTracks[ti].segments[si] as any;
         if (playhead < seg.timeline_start || playhead >= seg.timeline_end) continue;
         const src = preview?.proxy_urls?.[seg.asset_id] || footage.find((f) => f.asset_id === seg.asset_id)?.stream_url || "";
         if (!src) continue;
-        out.push({ id: `ov-${ti}-${si}-${seg.asset_id}`, src, inSec: seg.in ?? 0, start: seg.timeline_start, end: seg.timeline_end });
+        out.push({ id: `ov-${ti}-${si}-${seg.asset_id}`, src, inSec: seg.in ?? 0, start: seg.timeline_start, end: seg.timeline_end, opacity: typeof seg.opacity === 'number' ? seg.opacity : 1 });
       }
     }
     return out;
@@ -1053,6 +1053,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   src={ov.src}
                   playsInline
                   muted
+                  style={{ opacity: ov.opacity }}
                 />
               ))}
               {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
@@ -1167,6 +1168,48 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           onChanged?.();
                         } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг"); }
                       }}>Сохранить тайминг</button>
+                    )}
+                    {selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null && (
+                      <label className="editor-prop-row"><span>Opacity</span>
+                        <input type="number" step="0.05" min={0} max={1}
+                          value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.opacity ?? 1).toFixed(2)}
+                          onChange={(e) => {
+                            const v = clamp(Number(e.target.value || 0), 0, 1);
+                            setBundle((prev) => {
+                              if (!prev) return prev;
+                              const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                              const vt = prev.edl.video_tracks?.[ti]; const seg = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                              const segs = [...vt.segments]; segs[si] = { ...seg, opacity: v } as any;
+                              const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                              const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                            });
+                          }} />
+                      </label>
+                    )}
+                    {selectedItem.kind === "audio" && selectedItem.id.startsWith("a-extra-") && (
+                      <label className="editor-prop-row"><span>Громкость</span>
+                        <input type="number" step="0.05" min={0} max={4}
+                          value={Number((bundle?.edl.audio_tracks ?? [])[parseInt(selectedItem.id.replace('a-extra-',''),10)]?.volume ?? 1).toFixed(2)}
+                          onChange={(e) => {
+                            const v = clamp(Number(e.target.value || 0), 0, 4);
+                            const idx = parseInt(selectedItem.id.replace('a-extra-',''),10);
+                            setBundle((prev) => {
+                              if (!prev) return prev;
+                              const arr = [...(prev.edl.audio_tracks ?? [])];
+                              if (!arr[idx]) return prev;
+                              arr[idx] = { ...arr[idx], volume: v } as any;
+                              const next = { ...prev, edl: { ...prev.edl, audio_tracks: arr } };
+                              bundleRef.current = next; return next;
+                            });
+                          }} />
+                      </label>
+                    )}
+                    {selectedItem.kind === "audio" && selectedItem.id.startsWith("a-extra-") && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        if (!trackId || !bundleRef.current?.edl) return;
+                        try { await ds.saveEdl(trackId, bundleRef.current.edl); setDropNotice("Аудио-дорожка сохранена."); onChanged?.(); }
+                        catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                      }}>Сохранить аудио</button>
                     )}
                     {selectedItem.kind === "video" && (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {

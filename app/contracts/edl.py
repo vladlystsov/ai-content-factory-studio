@@ -27,6 +27,7 @@ class AudioTrack(ACFModel):
     fade_in: float = Field(default=0.2, ge=0)
     fade_out: float = Field(default=0.5, ge=0)
     loudness_lufs: float = Field(default=-14.0, ge=-70, le=0)
+    volume: float = Field(default=1.0, ge=0.0, le=4.0)
 
     @model_validator(mode="after")
     def _validate_range(self) -> AudioTrack:
@@ -45,6 +46,7 @@ class VideoSegment(ACFModel):
     timeline_end: float = Field(gt=0)
     speed: float = Field(default=1.0, gt=0)
     zoom: tuple[float, float] | None = None
+    opacity: float = Field(default=1.0, ge=0.0, le=1.0)
     transition: Literal["cut", "fade", "wipe"] = "cut"
 
     @model_validator(mode="after")

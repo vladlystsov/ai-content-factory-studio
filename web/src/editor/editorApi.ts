@@ -55,6 +55,7 @@ export type AudioTrack = {
   fade_in: number;
   fade_out: number;
   loudness_lufs: number;
+  volume?: number;
 };
 
 export type VideoSegment = {
@@ -65,6 +66,7 @@ export type VideoSegment = {
   timeline_end: number;
   speed: number;
   zoom: [number, number] | null;
+  opacity?: number;
   transition: "cut" | "fade" | "wipe";
 };
 

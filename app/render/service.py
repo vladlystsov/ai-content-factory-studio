@@ -249,13 +249,15 @@ class RenderService:
                 ]
                 if abs(speed - 1.0) > 1e-3:
                     filters.append(f"setpts=PTS/{speed:.6f}")
+                opacity = max(0.0, min(1.0, float(getattr(segment, "opacity", 1.0) or 0.0)))
                 filters.extend(
                     [
                         f"scale={width}:{height}:force_original_aspect_ratio=increase",
                         f"crop={width}:{height}",
                         "setsar=1",
                         f"fps={fps}",
-                        "format=yuva420p",
+                        "format=rgba",
+                        f"colorchannelmixer=aa={opacity:.3f}",
                         f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]",
                     ]
                 )
@@ -278,11 +280,13 @@ class RenderService:
         fade_out = max(0.0, float(edl.audio.fade_out))
         fade_out_start = max(0.0, (aout - ain) - fade_out)
         loudness = edl.audio.loudness_lufs
+        primary_volume = max(0.0, min(4.0, float(getattr(edl.audio, "volume", 1.0) or 0.0)))
         parts = [
             (
                 f"[0:a]atrim=start={ain:.6f}:end={aout:.6f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in:.3f},"
                 f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.3f},"
+                f"volume={primary_volume:.3f},"
                 f"loudnorm=I={loudness:.1f}:TP=-1.5:LRA=11[a0]"
             )
         ]
@@ -298,12 +302,14 @@ class RenderService:
             fade_in_t = max(0.0, float(getattr(at, "fade_in", 0.0) or 0.0))
             fade_out_t = max(0.0, float(getattr(at, "fade_out", 0.0) or 0.0))
             fade_out_start_t = max(0.0, (end - start) - fade_out_t)
+            volume = max(0.0, min(4.0, float(getattr(at, "volume", 1.0) or 0.0)))
             out = f"a{i}"
             parts.append(
                 f"[{label}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in_t:.3f},"
                 f"afade=t=out:st={fade_out_start_t:.3f}:d={fade_out_t:.3f},"
                 f"adelay={delay_ms}|{delay_ms},"
+                f"volume={volume:.3f},"
                 f"loudnorm=I={loud:.1f}:TP=-1.5:LRA=11[{out}]"
             )
             mix_inputs.append(f"[{out}]")
