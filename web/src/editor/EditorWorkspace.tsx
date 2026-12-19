@@ -10,6 +10,7 @@ import {
   type SubtitleStyle,
 } from "./editorApi";
 import { LrcStudio } from "./LrcStudio";
+import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
 import { PromoPanel } from "./PromoPanel";
 import { QaPanel } from "./QaPanel";
@@ -86,14 +87,15 @@ export function EditorWorkspace({
     const subRaw = e.dataTransfer.getData("application/x-acf-sub");
     if (subRaw && lane === "subs") {
       try {
-        const payload = JSON.parse(subRaw) as { index: number; start: number; end: number };
+        const payload = JSON.parse(subRaw) as { index: number; start: number; end: number; text?: string };
         const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
         const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
         const newStart = ratio * duration;
         const len = Math.max(0.2, payload.end - payload.start);
         const newEnd = Math.min(duration, newStart + len);
         const nextStart = Math.max(0, newEnd - len);
-        setDropNotice(`Субтитр #${payload.index + 1} перемещён на ${nextStart.toFixed(2)}с (локально в превью). Для сохранения отредактируйте в Lyrics.`);
+        const deltaSec = nextStart - payload.start;
+
         setPreview((prev) => {
           if (!prev) return prev;
           const events = [...(prev.subtitle_events ?? [])];
@@ -102,6 +104,46 @@ export function EditorWorkspace({
           events[payload.index] = { ...item, start: nextStart, end: nextStart + len };
           return { ...prev, subtitle_events: events };
         });
+
+        if (trackId) {
+          try {
+            const bundle = await getTrackLyrics(trackId);
+            const doc = bundle.lyrics;
+            const targetStartMs = Math.round(payload.start * 1000);
+            const targetEndMs = Math.round(payload.end * 1000);
+            const deltaMs = Math.round(deltaSec * 1000);
+            let matched = -1;
+            for (let i = 0; i < doc.lines.length; i++) {
+              const line = doc.lines[i];
+              const sameText = payload.text && line.text.trim() === payload.text.trim();
+              const closeTime = Math.abs(line.start_ms - targetStartMs) < 800 && Math.abs(line.end_ms - targetEndMs) < 1200;
+              if (sameText && closeTime) { matched = i; break; }
+              if (matched < 0 && closeTime) matched = i;
+            }
+            if (matched >= 0) {
+              const nextLines = doc.lines.map((line, i) => {
+                if (i !== matched) return line;
+                const shiftedStart = Math.max(0, line.start_ms + deltaMs);
+                const shiftedEnd = Math.max(shiftedStart + 100, line.end_ms + deltaMs);
+                const shiftedWords = (line.words ?? []).map((w) => ({
+                  ...w,
+                  start_ms: Math.max(0, w.start_ms + deltaMs),
+                  end_ms: Math.max(100, w.end_ms + deltaMs),
+                }));
+                return { ...line, start_ms: shiftedStart, end_ms: shiftedEnd, words: shiftedWords };
+              });
+              await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+              setDropNotice(`Субтитр сохранён: ${nextStart.toFixed(2)}с.`);
+              onChanged?.();
+            } else {
+              setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с (не найдено совпадение в лирике для автосохранения).`);
+            }
+          } catch {
+            setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с (не удалось сохранить в лирику).`);
+          }
+        } else {
+          setDropNotice(`Субтитр сдвинут в превью на ${nextStart.toFixed(2)}с.`);
+        }
       } catch (err) {
         setDropNotice(err instanceof Error ? err.message : "Не удалось переместить субтитр");
       }
@@ -602,7 +644,7 @@ export function EditorWorkspace({
         <div className="editor-lanes">
           <div className="editor-lane">
             <span className="editor-lane-label">audio</span>
-            <div className="editor-lane-track editor-lane-audio" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void handleTimelineDrop("audio", e)}>
+            <div className="editor-lane-track editor-lane-audio" onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("audio", e); }}>
               {audioUrl ? (
                 <span>Аудио-дорожка · {duration.toFixed(1)} с</span>
               ) : (
@@ -629,7 +671,7 @@ export function EditorWorkspace({
           </div>
           <div className="editor-lane">
             <span className="editor-lane-label">subs</span>
-            <div className="editor-lane-track editor-lane-subs" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void handleTimelineDrop("subs", e)}>
+            <div className="editor-lane-track editor-lane-subs" onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("subs", e); }}>
               {events.length === 0 ? (
                 <span>Субтитры и хук</span>
               ) : (
@@ -641,7 +683,7 @@ export function EditorWorkspace({
                     onDragStart={(e) => {
                       e.dataTransfer.setData(
                         "application/x-acf-sub",
-                        JSON.stringify({ index, start: event.start, end: event.end }),
+                        JSON.stringify({ index, start: event.start, end: event.end, text: event.text }),
                       );
                       e.dataTransfer.effectAllowed = "move";
                     }}
@@ -657,7 +699,7 @@ export function EditorWorkspace({
           </div>
           <div className="editor-lane">
             <span className="editor-lane-label">video</span>
-            <div className="editor-lane-track editor-lane-video" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }} onDrop={(e) => void handleTimelineDrop("video", e)}>
+            <div className="editor-lane-track editor-lane-video" onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; e.currentTarget.classList.add("drag-over"); }} onDragLeave={(e) => e.currentTarget.classList.remove("drag-over")} onDrop={(e) => { e.currentTarget.classList.remove("drag-over"); void handleTimelineDrop("video", e); }}>
               {segments.length === 0 ? (
                 <span>Видео-сегменты EDL</span>
               ) : (
