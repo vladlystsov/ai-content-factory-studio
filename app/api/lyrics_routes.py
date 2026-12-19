@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
 
-from app.api.deps import AuthDep, DatabaseDep, JobRuntimeDep, LyricsServiceDep
+from app.api.deps import AuthDep, DatabaseDep, JobRuntimeDep, LyricsServiceDep, SettingsDep
 from app.contracts import LyricsDocument
 from app.jobs.service import create_job, job_dict
 from app.lyrics.service import LyricsBundle
@@ -124,6 +124,22 @@ def generate_lyrics(
         duration_limit_sec=duration_limit_sec,
     )
     return _bundle_payload(bundle)
+
+@router.get("/lyrics/transcribers")
+def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
+    return {
+        "default": settings.lyrics_transcriber,
+        "items": [
+            {"id": "draft", "label": "Draft (тайминг по секциям)", "available": True},
+            {
+                "id": "faster-whisper",
+                "label": "Faster-Whisper (локальная модель)",
+                "available": bool((settings.whisper_model_path or "").strip()),
+                "requires_model_path": True,
+            },
+        ],
+    }
+
 
 @router.post("/tracks/{track_id}/lyrics/transcribe", status_code=status.HTTP_202_ACCEPTED)
 def transcribe_lyrics(

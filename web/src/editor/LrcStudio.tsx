@@ -9,6 +9,7 @@ import {
 import {
   exportTrackLyrics,
   getJob,
+  getLyricsTranscribers,
   getTrackLyrics,
   importTrackLyrics,
   saveTrackLyrics,
@@ -17,6 +18,7 @@ import {
   type LyricsBundle,
   type LyricsDocument,
   type LyricsIssue,
+  type LyricsTranscriberInfo,
 } from "./lyricsApi";
 
 export type LrcStudioProps = {
@@ -83,6 +85,18 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
   const [validating, setValidating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [transcribers, setTranscribers] = useState<LyricsTranscriberInfo[]>([{ id: "draft", label: "Draft (тайминг по секциям)", available: true }]);
+  const [transcriber, setTranscriber] = useState<string>("draft");
+
+  useEffect(() => {
+    let cancelled = false;
+    void getLyricsTranscribers().then((res) => {
+      if (cancelled) return;
+      if (res.items?.length) setTranscribers(res.items);
+      if (res.default) setTranscriber(res.default);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
   const [issues, setIssues] = useState<LyricsIssue[]>([]);
 
   const [selected, setSelected] = useState(0);
@@ -329,11 +343,15 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
 
   async function handleTranscribe(): Promise<void> {
     if (!trackId) return;
+    if (doc && doc.lines.length > 0) {
+      const ok = window.confirm("Перезаписать текущие тайминги/текст результатом распознавания? Текущая версия сохранится в истории файла.");
+      if (!ok) return;
+    }
     setTranscribing(true);
     setError(null);
-    setNotice("Запуск распознавания/генерации таймингов...");
+    setNotice(`Запуск (${transcriber})...`);
     try {
-      const started = await transcribeTrackLyrics(trackId);
+      const started = await transcribeTrackLyrics(trackId, { provider: transcriber });
       const jobId = started.job_id || started.job.id;
       for (let i = 0; i < 120; i++) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -467,6 +485,14 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
           </div>
         </div>
         <div className="editor-lrc-actions">
+          <select className="editor-chip-btn" value={transcriber} onChange={(e) => setTranscriber(e.target.value)} disabled={transcribing || !trackId} title="Провайдер распознавания/тайминга">
+            {transcribers.map((t) => (
+              <option key={t.id} value={t.id}>{t.label}{t.available ? "" : " (не настроен)"}</option>
+            ))}
+          </select>
+          <button type="button" className="editor-chip-btn" disabled={transcribing || !trackId} onClick={() => void handleTranscribe()}>
+            {transcribing ? "Распознаём…" : "Распознать/тайминг"}
+          </button>
           <button
             type="button"
             className="editor-chip-btn"
