@@ -121,8 +121,6 @@ class EditDecisionList(ACFModel):
             raise ValueError("duration_sec must match fragment length")
 
         main_track = self.video_tracks[0]
-        if not main_track.segments:
-            raise ValueError("main video track must contain segments")
         for track in self.video_tracks:
             previous_end = 0.0
             for segment in track.segments:
@@ -132,12 +130,8 @@ class EditDecisionList(ACFModel):
                     raise ValueError("video segment exceeds EDL duration")
                 previous_end = segment.timeline_end
 
-        first = main_track.segments[0]
-        last = main_track.segments[-1]
-        if abs(first.timeline_start) > 1e-6:
-            raise ValueError("main video track must start at 0")
-        if abs(last.timeline_end - self.duration_sec) > 0.01:
-            raise ValueError("main video track must cover the whole EDL duration")
+        # main track may contain gaps; render/compile fills them with black.
+        _ = main_track
 
         for audio_track in self.audio_tracks:
             if audio_track.out_sec > self.duration_sec + 0.01:

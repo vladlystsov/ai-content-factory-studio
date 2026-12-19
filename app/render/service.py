@@ -207,7 +207,17 @@ class RenderService:
         parts: list[str] = []
         concat_inputs: list[str] = []
         main_track = edl.video_tracks[0]
-        for index, segment in enumerate(main_track.segments):
+        total_frames = max(1, round(edl.duration_sec * fps))
+
+        def _append_black(index: int, frames: int) -> None:
+            out = f"v{index}"
+            dur = max(1, frames) / fps
+            parts.append(
+                f"color=c=black:s={width}x{height}:r={fps}:d={dur:.6f},format=yuv420p,setsar=1[{out}]"
+            )
+            concat_inputs.append(f"[{out}]")
+
+        def _append_segment(index: int, segment: Any) -> None:
             label = source_labels[segment.asset_id]
             out = f"v{index}"
             speed = segment.speed if segment.speed > 0 else 1.0
@@ -228,6 +238,23 @@ class RenderService:
             )
             parts.append(",".join(filters))
             concat_inputs.append(f"[{out}]")
+
+        expected_start = 0
+        seg_idx = 0
+        for segment in main_track.segments:
+            start_frame = round(segment.timeline_start * fps)
+            end_frame = round(segment.timeline_end * fps)
+            if start_frame > expected_start:
+                _append_black(seg_idx, start_frame - expected_start)
+                seg_idx += 1
+            _append_segment(seg_idx, segment)
+            seg_idx += 1
+            expected_start = end_frame
+        if expected_start < total_frames:
+            _append_black(seg_idx, total_frames - expected_start)
+            seg_idx += 1
+        if not concat_inputs:
+            _append_black(seg_idx, total_frames)
 
         n = len(concat_inputs)
         parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vbase]")
