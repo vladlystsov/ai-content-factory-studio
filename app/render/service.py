@@ -206,10 +206,10 @@ class RenderService:
         fps = edl.fps
         parts: list[str] = []
         concat_inputs: list[str] = []
-        for index, segment in enumerate(edl.video_tracks[0].segments):
+        main_track = edl.video_tracks[0]
+        for index, segment in enumerate(main_track.segments):
             label = source_labels[segment.asset_id]
             out = f"v{index}"
-            # trim + timeline reset; scale/crop to target vertical frame
             speed = segment.speed if segment.speed > 0 else 1.0
             filters = [
                 f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
@@ -230,25 +230,88 @@ class RenderService:
             concat_inputs.append(f"[{out}]")
 
         n = len(concat_inputs)
-        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vcat]")
+        parts.append(f"{''.join(concat_inputs)}concat=n={n}:v=1:a=0[vbase]")
+
+        # Overlay extra video tracks (skeleton: placed at timeline_start/end).
+        current = "vbase"
+        ov_idx = 0
+        for track in edl.video_tracks[1:]:
+            for segment in track.segments:
+                if segment.asset_id not in source_labels:
+                    continue
+                label = source_labels[segment.asset_id]
+                ov_in = f"ov{ov_idx}"
+                ov_out = f"vov{ov_idx}"
+                speed = segment.speed if segment.speed > 0 else 1.0
+                filters = [
+                    f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
+                    "setpts=PTS-STARTPTS",
+                ]
+                if abs(speed - 1.0) > 1e-3:
+                    filters.append(f"setpts=PTS/{speed:.6f}")
+                filters.extend(
+                    [
+                        f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                        f"crop={width}:{height}",
+                        "setsar=1",
+                        f"fps={fps}",
+                        "format=yuva420p",
+                        f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]",
+                    ]
+                )
+                parts.append(",".join(filters))
+                parts.append(
+                    f"[{current}][{ov_in}]overlay=eof_action=pass:enable='between(t,{segment.timeline_start:.6f},{segment.timeline_end:.6f})'[{ov_out}]"
+                )
+                current = ov_out
+                ov_idx += 1
+
         # Burn subtitles (ASS). Use a simple filename with cwd=out_dir to avoid Windows path escaping.
         ass_name = ass_path.name.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        parts.append(f"[vcat]ass=filename='{ass_name}'[vout]")
+        parts.append(f"[{current}]ass=filename='{ass_name}'[vout]")
         return ";".join(parts)
 
-    def _build_audio_filter(self, edl: EditDecisionList) -> str:
+    def _build_audio_filter(self, edl: EditDecisionList, *, extra_audio_labels: list[tuple[object, str]] | None = None) -> str:
         ain = edl.audio.in_sec
         aout = edl.audio.out_sec
         fade_in = max(0.0, float(edl.audio.fade_in))
         fade_out = max(0.0, float(edl.audio.fade_out))
         fade_out_start = max(0.0, (aout - ain) - fade_out)
         loudness = edl.audio.loudness_lufs
-        return (
-            f"[0:a]atrim=start={ain:.6f}:end={aout:.6f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d={fade_in:.3f},"
-            f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.3f},"
-            f"loudnorm=I={loudness:.1f}:TP=-1.5:LRA=11[aout]"
-        )
+        parts = [
+            (
+                f"[0:a]atrim=start={ain:.6f}:end={aout:.6f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_in:.3f},"
+                f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.3f},"
+                f"loudnorm=I={loudness:.1f}:TP=-1.5:LRA=11[a0]"
+            )
+        ]
+        mix_inputs = ["[a0]"]
+        for i, (track, label) in enumerate(extra_audio_labels or [], start=1):
+            at = track
+            start = float(getattr(at, "in_sec", 0.0) or 0.0)
+            end = float(getattr(at, "out_sec", 0.0) or 0.0)
+            if end <= start:
+                continue
+            delay_ms = max(0, int(round(float(getattr(at, "timeline_start", 0.0) or 0.0) * 1000)))
+            loud = float(getattr(at, "loudness_lufs", -14.0) or -14.0)
+            fade_in_t = max(0.0, float(getattr(at, "fade_in", 0.0) or 0.0))
+            fade_out_t = max(0.0, float(getattr(at, "fade_out", 0.0) or 0.0))
+            fade_out_start_t = max(0.0, (end - start) - fade_out_t)
+            out = f"a{i}"
+            parts.append(
+                f"[{label}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_in_t:.3f},"
+                f"afade=t=out:st={fade_out_start_t:.3f}:d={fade_out_t:.3f},"
+                f"adelay={delay_ms}|{delay_ms},"
+                f"loudnorm=I={loud:.1f}:TP=-1.5:LRA=11[{out}]"
+            )
+            mix_inputs.append(f"[{out}]")
+        if len(mix_inputs) == 1:
+            parts.append("[a0]anull[aout]")
+        else:
+            parts.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=2[aout]")
+        return ";".join(parts)
 
     def _run_ffmpeg(self, cmd: list[str], *, timeout_sec: int = 600, cwd: Path | None = None) -> None:
         completed = subprocess.run(
@@ -290,15 +353,22 @@ class RenderService:
         ass = build_ass(edl)
         _atomic_write_text(ass_path, ass.text)
 
-        # Inputs: audio first as [0], then unique video assets in stable order.
-        audio_asset, audio_source = self._resolve_asset_file(project, edl.audio.asset_id)
+        # Inputs: primary audio [0], extra audio tracks, then unique video assets in stable order.
+        _audio_asset, audio_source = self._resolve_asset_file(project, edl.audio.asset_id)
         audio_source = audio_source.resolve()
+
+        extra_audio_sources: list[tuple[object, Path]] = []
+        for at in (edl.audio_tracks or []):
+            _a, src = self._resolve_asset_file(project, at.asset_id)
+            extra_audio_sources.append((at, src.resolve()))
+
         video_ids: list[str] = []
         seen: set[str] = set()
-        for segment in edl.video_tracks[0].segments:
-            if segment.asset_id not in seen:
-                seen.add(segment.asset_id)
-                video_ids.append(segment.asset_id)
+        for track in edl.video_tracks:
+            for segment in track.segments:
+                if segment.asset_id not in seen:
+                    seen.add(segment.asset_id)
+                    video_ids.append(segment.asset_id)
         video_sources: dict[str, Path] = {}
         for asset_id in video_ids:
             _asset, source = self._resolve_asset_file(project, asset_id)
@@ -306,15 +376,22 @@ class RenderService:
 
         # ffmpeg input args
         cmd: list[str] = [str(ffmpeg), "-y", "-v", "error", "-i", str(audio_source)]
+        extra_audio_labels: list[tuple[object, str]] = []
+        input_index = 1
+        for at, src in extra_audio_sources:
+            cmd.extend(["-i", str(src)])
+            extra_audio_labels.append((at, f"{input_index}:a"))
+            input_index += 1
         source_labels: dict[str, str] = {}
-        for index, asset_id in enumerate(video_ids, start=1):
+        for asset_id in video_ids:
             cmd.extend(["-i", str(video_sources[asset_id])])
-            source_labels[asset_id] = f"{index}:v"
+            source_labels[asset_id] = f"{input_index}:v"
+            input_index += 1
 
         filter_complex = self._build_filter_complex(
             edl=edl, source_labels=source_labels, ass_path=ass_path
         )
-        audio_filter = self._build_audio_filter(edl)
+        audio_filter = self._build_audio_filter(edl, extra_audio_labels=extra_audio_labels)
         full_filter = filter_complex + ";" + audio_filter
 
         cuts_sec = [float(value) for value in compiled["cuts_sec"]]
