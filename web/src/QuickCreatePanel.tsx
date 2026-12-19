@@ -10,10 +10,13 @@ import {
   planFootage,
   renderFileUrl,
   startRender,
+  updateProject,
   uploadAsset,
   type JobInfo,
   type TrackItem,
 } from "./api";
+
+type StyleOption = { id: string; name: string };
 
 type StepState = "idle" | "running" | "done" | "error";
 
@@ -66,6 +69,8 @@ export function QuickCreatePanel({
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<"ok" | "error">("ok");
   const [startMode, setStartMode] = useState<"start" | "chorus">("start");
+  const [styles, setStyles] = useState<StyleOption[]>([]);
+  const [styleId, setStyleId] = useState<string>("clean");
 
   const refreshTracks = async () => {
     setLoadingTracks(true);
@@ -85,6 +90,23 @@ export function QuickCreatePanel({
     void refreshTracks();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/styles");
+        if (!res.ok) return;
+        const body = (await res.json()) as { items?: Array<{ id: string; name: string }> };
+        const items = (body.items ?? []).map((x) => ({ id: x.id, name: x.name }));
+        if (items.length > 0) {
+          setStyles(items);
+          setStyleId((cur) => (items.some((i) => i.id === cur) ? cur : items[0].id));
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (!trackId && tracks.length > 0) setTrackId(tracks[0].id);
@@ -136,6 +158,7 @@ export function QuickCreatePanel({
     ];
     setSteps(initial);
     try {
+      try { await updateProject(projectId, { settings: { default_style_id: styleId } as any }); } catch { /* non-fatal */ }
       let next = initial;
       const needsAnalysis = !selected.bpm || !selected.duration_sec;
       if (needsAnalysis) {
@@ -203,6 +226,7 @@ export function QuickCreatePanel({
     setSteps(initial);
 
     try {
+      try { await updateProject(projectId, { settings: { default_style_id: styleId } as any }); } catch { /* non-fatal */ }
       // 1. Analyze (skip if already has bpm/duration)
       let next = initial;
       const needsAnalysis = !selected.bpm || !selected.duration_sec;
@@ -336,6 +360,14 @@ export function QuickCreatePanel({
                 <option value="chorus">С припева/хука</option>
               </select>
             </label>
+            <label className="field quick-mode-field">
+              <span>Стиль</span>
+              <select value={styleId} onChange={(e) => setStyleId(e.target.value)} disabled={busy}>
+                {(styles.length ? styles : [{id:"clean",name:"Clean"}]).map((st) => (
+                  <option key={st.id} value={st.id}>{st.name}</option>
+                ))}
+              </select>
+            </label>
             <button className="btn btn-primary" type="button" onClick={() => void run()} disabled={busy || !trackId}>
               {busy ? "Генерируем..." : "Сгенерировать превью"}
             </button>
@@ -349,6 +381,14 @@ export function QuickCreatePanel({
               <button className="btn btn-ghost" type="button" onClick={() => onOpenEditor(selected.id)} disabled={busy}>
                 Открыть редактор
               </button>
+            )}
+          </div>
+
+          <div className="quick-hints">
+            <span>Нет футажей — будет mood-фон (нужен FFmpeg).</span>
+            <span>Нет лирики — будет черновик по секциям.</span>
+            {selected && onOpenEditor && (
+              <button type="button" className="link-button" onClick={() => onOpenEditor(selected.id)}>Настроить текст/фон/стиль в редакторе →</button>
             )}
           </div>
 
