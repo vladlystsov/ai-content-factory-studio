@@ -8,9 +8,11 @@ import {
 } from "../api";
 import {
   exportTrackLyrics,
+  getJob,
   getTrackLyrics,
   importTrackLyrics,
   saveTrackLyrics,
+  transcribeTrackLyrics,
   validateTrackLyrics,
   type LyricsBundle,
   type LyricsDocument,
@@ -80,6 +82,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
   const [importing, setImporting] = useState(false);
   const [validating, setValidating] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [issues, setIssues] = useState<LyricsIssue[]>([]);
 
   const [selected, setSelected] = useState(0);
@@ -324,6 +327,37 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
     }
   }
 
+  async function handleTranscribe(): Promise<void> {
+    if (!trackId) return;
+    setTranscribing(true);
+    setError(null);
+    setNotice("Запуск распознавания/генерации таймингов...");
+    try {
+      const started = await transcribeTrackLyrics(trackId);
+      const jobId = started.job_id || started.job.id;
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const res = await getJob(jobId);
+        const job = res.job;
+        if (job.status === "done") {
+          setReloadToken((v) => v + 1);
+          setNotice("Готово: тайминги/LRC обновлены.");
+          return;
+        }
+        if (job.status === "failed" || job.status === "cancelled") {
+          throw new Error(job.error || `Задача завершилась со статусом ${job.status}`);
+        }
+        setNotice(`Распознавание: ${job.stage || job.status} (${Math.round((job.progress || 0) * 100)}%)`);
+      }
+      throw new Error("Таймаут ожидания задачи распознавания");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось распознать текст");
+      setNotice(null);
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
   function createBlankDocument(): void {
     if (!trackId) return;
     const text = "Новая строка";
@@ -496,6 +530,10 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
             </button>
             <button type="button" className="editor-chip-btn" onClick={createBlankDocument}>
               Создать текст
+            </button>
+
+            <button type="button" className="editor-chip-btn" disabled={transcribing || !trackId} onClick={() => void handleTranscribe()}>
+              {transcribing ? "Распознаём…" : "Распознать/тайминг (draft)"}
             </button>
           </div>
         </div>

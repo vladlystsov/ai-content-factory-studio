@@ -129,6 +129,22 @@ export function validateTrackLyrics(
   });
 }
 
+export function transcribeTrackLyrics(
+  trackId: string,
+  options?: { provider?: string; durationLimitSec?: number },
+): Promise<{ job: { id: string; status: string; progress: number; stage?: string | null }; job_id: string }> {
+  const params = new URLSearchParams();
+  if (options?.provider) params.set("provider", options.provider);
+  if (options?.durationLimitSec) params.set("duration_limit_sec", String(options.durationLimitSec));
+  const q = params.toString();
+  return jsonRequest(trackUrl(trackId, "/transcribe") + (q ? `?${q}` : ""), { method: "POST" });
+}
+
+export function getJob(jobId: string): Promise<{ job: { id: string; status: string; progress: number; stage?: string | null; result?: any; error?: string | null } }> {
+  return jsonRequest(`/api/jobs/${encodeURIComponent(jobId)}`);
+}
+
+
 export function importTrackLyrics(trackId: string, file: File): Promise<LyricsBundle> {
   const form = new FormData();
   form.append("file", file, file.name);

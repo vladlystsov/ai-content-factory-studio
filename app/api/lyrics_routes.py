@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, Query, Response, UploadFile
+from fastapi import APIRouter, File, Query, Response, UploadFile, status
 
-from app.api.deps import AuthDep, LyricsServiceDep
+from app.api.deps import AuthDep, DatabaseDep, JobRuntimeDep, LyricsServiceDep
 from app.contracts import LyricsDocument
+from app.jobs.service import create_job, job_dict
 from app.lyrics.service import LyricsBundle
 
 router = APIRouter(prefix="/api", tags=["lyrics"])
@@ -123,3 +124,31 @@ def generate_lyrics(
         duration_limit_sec=duration_limit_sec,
     )
     return _bundle_payload(bundle)
+
+@router.post("/tracks/{track_id}/lyrics/transcribe", status_code=status.HTTP_202_ACCEPTED)
+def transcribe_lyrics(
+    track_id: str,
+    auth: AuthDep,
+    service: LyricsServiceDep,
+    database: DatabaseDep,
+    runtime: JobRuntimeDep,
+    provider: str | None = Query(default=None, max_length=64),
+    duration_limit_sec: float | None = Query(default=None, ge=5.0, le=3600.0),
+) -> dict[str, Any]:
+    track, project = service.tracks.get_track(auth.workspace, track_id)
+    session = database.session_factory()
+    try:
+        job = create_job(
+            session,
+            job_type="transcribe_lyrics",
+            project_id=project.id,
+            payload={
+                "track_id": track.id,
+                "provider": provider,
+                "duration_limit_sec": duration_limit_sec,
+            },
+        )
+    finally:
+        session.close()
+    runtime.submit(job.id, "transcribe_lyrics")
+    return {"job": job_dict(job), "job_id": job.id}
