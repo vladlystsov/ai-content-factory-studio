@@ -4,9 +4,17 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.api.deps import AssetServiceDep, AuthDep
 from app.assets.service import asset_dict
+
+
+class ImportUrlRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    kind: str | None = None
+    role: str | None = None
+    filename: str | None = None
 
 router = APIRouter(prefix="/api", tags=["assets"])
 
@@ -90,3 +98,31 @@ def stream_asset(
         media_type=asset.mime or "application/octet-stream",
         headers={"Content-Disposition": f'inline; filename="{asset.id}"'},
     )
+
+
+@router.post("/projects/{project_id}/assets/import-url", status_code=status.HTTP_201_CREATED)
+def import_asset_url(
+    project_id: str,
+    body: ImportUrlRequest,
+    auth: AuthDep,
+    service: AssetServiceDep,
+    response: Response,
+) -> dict[str, Any]:
+    project = service.projects.get_project(auth.workspace, project_id)
+    result = service.import_from_url(
+        user=auth.user,
+        workspace=auth.workspace,
+        project=project,
+        url=body.url,
+        filename=body.filename,
+        kind=body.kind,
+        role=body.role,
+    )
+    if result.deduped:
+        response.status_code = status.HTTP_200_OK
+    return {
+        "asset": asset_dict(result.asset, user_id=auth.user.id, project_id=project.id),
+        "deduped": result.deduped,
+        "manifest": result.manifest.model_dump(mode="json"),
+        "sync": result.sync.to_dict() if result.sync is not None else None,
+    }

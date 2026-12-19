@@ -610,3 +610,33 @@ export function generatePromo(
     jsonBody("POST", { platform }),
   );
 }
+
+
+export type LibraryItem = {
+  id: string;
+  provider: string;
+  kind: "video" | "image";
+  title: string;
+  thumb_url?: string | null;
+  preview_url?: string | null;
+  source_url?: string | null;
+  mime?: string | null;
+  width?: number | null;
+  height?: number | null;
+  duration_sec?: number | null;
+  license?: string | null;
+};
+
+export async function searchWikimedia(q: string, kind: "video" | "image" = "video", limit = 20): Promise<LibraryItem[]> {
+  const params = new URLSearchParams({ q, kind, limit: String(limit) });
+  const response = await jsonRequest<{ items: LibraryItem[] }>(`/api/library/wikimedia/search?${params.toString()}`);
+  return response.items ?? [];
+}
+
+export async function importAssetFromUrl(projectId: string, body: { url: string; kind?: string; filename?: string | null }): Promise<{ asset: { id: string; original_name?: string | null; kind: string }; deduped: boolean; manifest: ProjectManifest | null }> {
+  return jsonRequest(`/api/projects/${encodeURIComponent(projectId)}/assets/import-url`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

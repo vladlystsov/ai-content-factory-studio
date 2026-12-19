@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
 import os
 import re
 import shutil
@@ -9,6 +10,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -224,6 +227,131 @@ class AssetService:
     def resolve_owned(self, workspace: Workspace, asset_id: str) -> tuple[Asset, Project]:
         return self._owned_asset(workspace, asset_id)
 
+
+    def _validate_import_url(self, url: str) -> str:
+        raw = (url or "").strip()
+        parsed = urlparse(raw)
+        if parsed.scheme not in ("http", "https"):
+            raise AssetValidationError("Поддерживаются только http/https URL")
+        host = (parsed.hostname or "").lower()
+        if not host:
+            raise AssetValidationError("Некорректный URL")
+        if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
+            raise AssetValidationError("Локальные URL запрещены")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip and (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved):
+            raise AssetValidationError("Локальные URL запрещены")
+        return raw
+
+    def import_from_url(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        project: Project,
+        url: str,
+        filename: str | None = None,
+        kind: str | None = None,
+        role: str | None = None,
+        sync: bool = True,
+    ) -> UploadResult:
+        safe_url = self._validate_import_url(url)
+        req = Request(safe_url, headers={"User-Agent": "acf-studio/1.0"})
+        project_dir = self.project_dir(user.id, project.id)
+        project_dir.mkdir(parents=True, exist_ok=True)
+        uploads_dir = project_dir / ".uploads"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        temp_path = uploads_dir / f"{uuid.uuid4().hex}.part"
+        content_type = None
+        try:
+            with urlopen(req, timeout=30) as resp:  # noqa: S310 - URL validated above
+                content_type = resp.headers.get_content_type()
+                # derive name
+                name = filename
+                if not name:
+                    path_name = Path(urlparse(resp.geturl()).path).name
+                    name = path_name or "imported_asset"
+                clean_name = sanitize_filename(name)
+                resolved_kind, mime = infer_kind_and_mime(clean_name, kind=kind, content_type=content_type)
+                role_value = (role or AssetRole.SOURCE).strip().lower()
+                try:
+                    resolved_role = AssetRole(role_value).value
+                except ValueError as exc:
+                    raise AssetValidationError(f"Некорректная роль ассета: {role_value}") from exc
+
+                digest = hashlib.sha256()
+                size = 0
+                with temp_path.open("wb") as target:
+                    while True:
+                        chunk = resp.read(CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > self.settings.max_upload_bytes:
+                            raise AssetValidationError(f"Файл превышает лимит ({self.settings.max_upload_bytes} байт)")
+                        digest.update(chunk)
+                        target.write(chunk)
+            if size == 0:
+                raise AssetValidationError("Файл пустой")
+            sha256 = digest.hexdigest()
+
+            existing = self.db.scalar(select(Asset).where(Asset.project_id == project.id, Asset.sha256 == sha256))
+            if existing is not None:
+                temp_path.unlink(missing_ok=True)
+                repaired = self._repair_local_file(existing, sha256)
+                if repaired:
+                    existing.status = AssetStatus.READY.value
+                    self.db.commit()
+                manifest = read_manifest(project_dir)
+                return UploadResult(asset=existing, deduped=True, manifest=manifest, sync=None)
+
+            asset_id = str(uuid.uuid4())
+            folder = KIND_FOLDERS[resolved_kind]
+            relative = self._unique_relative_path(project_dir, folder, clean_name, asset_id)
+            target_path = project_dir / relative
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(temp_path, target_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+        self._store_in_cache(target_path, sha256)
+        probe = probe_media(target_path, self.settings, kind=resolved_kind)
+        meta = probe.to_dict()
+        meta["original_name"] = clean_name
+        meta["source_url"] = safe_url
+        local_path = f"{user.id}/projects/{project.id}/{relative.as_posix()}"
+        asset = Asset(
+            id=asset_id,
+            project_id=project.id,
+            kind=resolved_kind,
+            role=resolved_role,
+            original_name=clean_name,
+            local_path=local_path,
+            sha256=sha256,
+            size_bytes=size,
+            mime=mime,
+            duration_sec=probe.duration_sec,
+            width=probe.width,
+            height=probe.height,
+            fps=probe.fps,
+            status=AssetStatus.READY.value,
+            meta_json=meta,
+        )
+        self.db.add(asset)
+        self.db.commit()
+
+        def _mutate(manifest: ProjectManifest) -> bool:
+            ref = asset_ref(asset, user_id=user.id, project_id=project.id)
+            manifest.assets = [item for item in manifest.assets if item.id != asset.id] + [ref]
+            return True
+
+        outcome, manifest = self.projects.mutate_manifest(
+            user=user, workspace=workspace, project=project, mutate=_mutate, sync=sync
+        )
+        return UploadResult(asset=asset, deduped=False, manifest=manifest, sync=outcome)
     # ------------------------------------------------------------------ upload
     def upload(
         self,

@@ -1988,3 +1988,17 @@
 .editor-prop-row > span { color:#9aa0a6; min-width:72px; }
 .editor-prop-row input, .editor-prop-row select { flex:1; min-width:0; background:#111318; color:#e7e7ea; border:1px solid rgba(255,255,255,0.12); border-radius:6px; padding:6px 8px; font-size:12px; }
 .editor-prop-row input[readonly] { opacity:.75; }
+
+/* library/import */
+.editor-import-box { margin: 8px 0 12px; padding: 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; background:#17181c; }
+.editor-import-row { display:flex; gap:6px; align-items:center; margin-top:6px; }
+.editor-import-row input, .editor-import-row select { flex:1; min-width:0; background:#111318; color:#e7e7ea; border:1px solid rgba(255,255,255,0.12); border-radius:6px; padding:7px 8px; font-size:12px; }
+.editor-import-row select { flex:0 0 92px; }
+.editor-lib-grid { display:grid; grid-template-columns: 1fr; gap:8px; margin-top:10px; max-height: 320px; overflow:auto; }
+.editor-lib-card { display:grid; grid-template-columns: 72px 1fr auto; gap:8px; align-items:center; padding:6px; border:1px solid rgba(255,255,255,0.08); border-radius:8px; background:#1d1f24; cursor:grab; }
+.editor-lib-card:active { cursor:grabbing; }
+.editor-lib-thumb { width:72px; height:54px; border-radius:6px; overflow:hidden; background:#0d0e11; }
+.editor-lib-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.editor-lib-meta { min-width:0; }
+.editor-lib-title { font-size:11px; color:#e7e7ea; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.editor-lib-sub { font-size:10px; color:#9aa0a6; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
