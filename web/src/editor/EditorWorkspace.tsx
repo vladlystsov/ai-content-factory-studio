@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ApiError, listTracks, type ProjectManifest } from "../api";
-import { type EdlBundle, type FootageItem, type PreviewData } from "./editorApi";
+import { importAssetFromUrl, type EdlBundle, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
 import { PromoPanel } from "./PromoPanel";
@@ -300,6 +300,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const itemRaw = e.dataTransfer.getData("application/x-acf-item");
     const raw = e.dataTransfer.getData("application/x-acf-asset");
     const subRaw = e.dataTransfer.getData("application/x-acf-sub");
+    const libRaw = e.dataTransfer.getData("application/x-acf-library-item");
+
+    if (libRaw) {
+      try {
+        const payload = JSON.parse(libRaw) as { url?: string; kind?: string; name?: string };
+        if (!payload.url) return;
+        setDropNotice(`Импортируем «${payload.name ?? "asset"}»...`);
+        const result = await importAssetFromUrl(projectId, { url: payload.url, kind: payload.kind, filename: payload.name ?? null });
+        if (result.manifest) onManifest(result.manifest);
+        setDropNotice(`Импортировано: ${result.asset.original_name || payload.name || "asset"}. Можно добавить в монтаж.`);
+        refresh();
+        onChanged?.();
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось импортировать элемент");
+      }
+      return;
+    }
 
     if (itemRaw) {
       try {

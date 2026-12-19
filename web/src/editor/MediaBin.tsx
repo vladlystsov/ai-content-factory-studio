@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectManifest } from "../api";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, type FontItem, type FootageItem, type FootagePatch } from "./editorApi";
+import { errorText, importAssetFromUrl, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
 
 export type MediaBinProps = {
   projectId: string;
@@ -40,6 +40,12 @@ export function MediaBin({
   const [busyAsset, setBusyAsset] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const [category, setCategory] = useState<"video" | "audio" | "subtitles" | "effects" | "fonts">("video");
+  const [importUrl, setImportUrl] = useState("");
+  const [importingUrl, setImportingUrl] = useState(false);
+  const [libQuery, setLibQuery] = useState("nature vertical");
+  const [libKind, setLibKind] = useState<"video" | "image">("video");
+  const [libItems, setLibItems] = useState<LibraryItem[]>([]);
+  const [libLoading, setLibLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,6 +69,56 @@ export function MediaBin({
       setActionError(errorText(err));
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleImportUrl(): Promise<void> {
+    const url = importUrl.trim();
+    if (!url || importingUrl) return;
+    setImportingUrl(true); setActionError(null); setNotice(null);
+    try {
+      const result = await importAssetFromUrl(projectId, { url });
+      if (result.manifest) onManifest(result.manifest);
+      setNotice(result.deduped ? "Файл уже был в проекте" : `Импортировано: ${result.asset.original_name || result.asset.id}`);
+      setImportUrl("");
+      onChanged?.();
+      onRefresh();
+    } catch (err) {
+      setActionError(errorText(err));
+    } finally {
+      setImportingUrl(false);
+    }
+  }
+
+  async function handleLibrarySearch(): Promise<void> {
+    const q = libQuery.trim();
+    if (!q || libLoading) return;
+    setLibLoading(true); setActionError(null);
+    try {
+      const items = await searchWikimedia(q, libKind, 18);
+      setLibItems(items);
+      if (items.length === 0) setNotice("Ничего не найдено. Попробуйте другой запрос.");
+    } catch (err) {
+      setActionError(errorText(err));
+    } finally {
+      setLibLoading(false);
+    }
+  }
+
+  async function importLibraryItem(item: LibraryItem): Promise<void> {
+    if (!item.preview_url && !item.source_url) return;
+    setImportingUrl(true); setActionError(null); setNotice(null);
+    try {
+      const url = item.preview_url || item.source_url || "";
+      const result = await importAssetFromUrl(projectId, { url, kind: item.kind, filename: item.title });
+      if (result.manifest) onManifest(result.manifest);
+      setNotice(`Импортировано: ${item.title}`);
+      onChanged?.();
+      onRefresh();
+    } catch (err) {
+      setActionError(errorText(err));
+    } finally {
+      setImportingUrl(false);
     }
   }
 
@@ -147,6 +203,45 @@ export function MediaBin({
         <div className="editor-section">
           <div className="editor-section-title editor-section-title-row">
             <span>Видео-пул · {footage.length}{footage.length > 0 ? ` (${analyzedCount} проанализировано)` : ""}</span>
+          </div>
+
+          <div className="editor-import-box">
+            <div className="editor-section-title">Импорт по URL</div>
+            <div className="editor-import-row">
+              <input value={importUrl} onChange={(e) => setImportUrl(e.target.value)} placeholder="https://... (видео/изображение)" />
+              <button type="button" className="editor-chip-btn" disabled={importingUrl || !importUrl.trim()} onClick={() => void handleImportUrl()}>{importingUrl ? "..." : "Импорт"}</button>
+            </div>
+            <div className="editor-placeholder-muted" style={{fontSize:11}}>Подходит для прямых ссылок на файл (Coverr/Mixkit/Videezy: скачайте или скопируйте прямую ссылку).</div>
+          </div>
+
+          <div className="editor-import-box">
+            <div className="editor-section-title">Библиотека: Wikimedia Commons</div>
+            <div className="editor-import-row">
+              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: city night, ocean, abstract)" />
+              <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
+                <option value="video">Видео</option>
+                <option value="image">Фото</option>
+              </select>
+              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
+            </div>
+            <div className="editor-lib-grid">
+              {libItems.map((item) => (
+                <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
+                  const url = item.preview_url || item.source_url || "";
+                  e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
+                  e.dataTransfer.effectAllowed = "copy";
+                }} title={item.title}>
+                  <div className="editor-lib-thumb">
+                    {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback" />}
+                  </div>
+                  <div className="editor-lib-meta">
+                    <div className="editor-lib-title">{item.title}</div>
+                    <div className="editor-lib-sub">{item.license || item.kind}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}с` : ""}</div>
+                  </div>
+                  <button type="button" className="editor-chip-btn" disabled={importingUrl} onClick={() => void importLibraryItem(item)}>В проект</button>
+                </div>
+              ))}
+            </div>
           </div>
           <div className="editor-media-actions">
             <input
