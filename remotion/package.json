@@ -1,0 +1,21 @@
+{
+  "name": "acf-motion-remotion",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts ACFMotion out/motion.mp4",
+    "render:overlay": "remotion render src/index.ts ACFMotion out/motion.webm --codec=vp8 --pixel-format=yuva420p"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "typescript": "^5.8.0"
+  }
+}
