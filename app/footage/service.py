@@ -561,18 +561,20 @@ class FootageService:
 
         # Base palettes by mood
         palette = {
-            "energetic": ("#2a1038", "#12071a"),
-            "happy": ("#2b3a1a", "#0f1a10"),
-            "aggressive": ("#3a1014", "#140607"),
-            "dark": ("#0b0d12", "#030406"),
-            "melancholic": ("#101826", "#080d14"),
-            "sad": ("#101826", "#080d14"),
-            "calm": ("#0f1f1c", "#081311"),
-            "romantic": ("#2a1320", "#140910"),
-            "dreamy": ("#1a1f3a", "#0a0d18"),
-            "neutral": ("#121722", "#05070b"),
+            "energetic": ("#5a1a6a", "#1a0824"),
+            "happy": ("#5a6a1a", "#1a220a"),
+            "aggressive": ("#7a1a20", "#22070a"),
+            "dark": ("#1a1f2a", "#07090d"),
+            "melancholic": ("#1f3558", "#0a1422"),
+            "sad": ("#1f3558", "#0a1422"),
+            "calm": ("#1f5a4a", "#0a1f1a"),
+            "romantic": ("#6a1f45", "#220a18"),
+            "dreamy": ("#3a3f7a", "#12142a"),
+            "epic": ("#6a3a12", "#221206"),
+            "chill": ("#1f5a4a", "#0a1f1a"),
+            "neutral": ("#2a3550", "#0b1018"),
         }
-        color, color2 = palette.get(mood, ("#121722", "#05070b"))
+        color, color2 = palette.get(mood, ("#2a3550", "#0b1018"))
 
         # Tonality (key): minor -> colder/darker, major -> warmer/brighter tint
         is_minor = "minor" in key or key.endswith("m")

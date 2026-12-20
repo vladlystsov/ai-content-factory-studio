@@ -69,7 +69,7 @@ export function QuickCreatePanel({
   const [message, setMessage] = useState<string | null>(null);
   const [messageKind, setMessageKind] = useState<"ok" | "error">("ok");
   const [startMode, setStartMode] = useState<"start" | "chorus">("start");
-  const [backgroundMode, setBackgroundMode] = useState<"auto" | "mood" | "footage">("auto");
+  const [backgroundMode, setBackgroundMode] = useState<"auto" | "mood" | "footage">("mood");
   const [styles, setStyles] = useState<StyleOption[]>([]);
   const [styleId, setStyleId] = useState<string>("clean");
 
