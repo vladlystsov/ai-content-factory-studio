@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import uuid
@@ -7,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from app.db.models import Project, Track, User, Workspace
+from app.db.models import Asset, Project, Track, User, Workspace
 from app.drive.client import DriveClient
 from app.drive.service import DriveService
 from app.jobs.runtime import JobCancelled, JobContext, JobHandler
@@ -127,12 +128,41 @@ def make_render_motion_overlay_handler(
         if not out_path.is_file() or out_path.stat().st_size == 0:
             raise RuntimeError("Remotion не создал выходной файл")
 
+        # Register as project asset for timeline/editor use.
+        data = out_path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        existing = (
+            ctx.db.query(Asset)
+            .filter(Asset.project_id == project.id, Asset.sha256 == sha)
+            .one_or_none()
+        )
+        if existing is None:
+            asset = Asset(
+                project_id=project.id,
+                kind="video",
+                role="source",
+                original_name=out_name,
+                local_path=out_path.relative_to(project_dir).as_posix(),
+                sha256=sha,
+                size_bytes=len(data),
+                mime="video/webm" if format_name == "webm" else "video/mp4",
+                status="ready",
+                meta_json={"source": "remotion_motion_overlay", "track_id": track.id, "motion_input_path": motion_rel},
+            )
+            ctx.db.add(asset)
+            ctx.db.commit()
+            ctx.db.refresh(asset)
+            asset_id = asset.id
+        else:
+            asset_id = existing.id
+
         ctx.progress("done", 1.0)
         rel_out = out_path.relative_to(project_dir).as_posix()
         return {
             "track_id": track.id,
             "motion_input_path": motion_rel,
             "overlay_path": rel_out,
+            "overlay_asset_id": asset_id,
             "format": format_name,
             "duration_sec": motion_input.duration_sec,
         }
