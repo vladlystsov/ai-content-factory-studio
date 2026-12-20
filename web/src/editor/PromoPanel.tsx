@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { EditorDataSource } from "./adapter/editorDataSource";
 import { errorText, type PromoMeta, type PromoPlan } from "./editorApi";
-import { planFootage } from "../api";
+import { getJob, planFootage } from "../api";
+import { startMotionOverlayRender } from "./editorApi";
 
 export type PromoPanelProps = {
   trackId: string | null;
@@ -25,6 +26,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
   const [generating, setGenerating] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [copied, setCopied] = useState<string | null>(null);
+  const [motionBusy, setMotionBusy] = useState(false);
 
   useEffect(() => {
     if (!trackId) {
@@ -61,6 +63,36 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     setNotice(null);
   }, [trackId]);
 
+
+  async function handleMotionOverlay(): Promise<void> {
+    if (!trackId || motionBusy) return;
+    setMotionBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const started = await startMotionOverlayRender(trackId, "webm");
+      const jobId = (started as any).job_id || (started as any).job?.id;
+      if (!jobId) throw new Error("Не удалось запустить motion overlay job");
+      setNotice("Motion overlay: рендер запущен...");
+      for (;;) {
+        const job = await getJob(jobId);
+        if (job.status === "done") {
+          const assetId = (job.result as any)?.overlay_asset_id;
+          setNotice(assetId ? `Motion overlay готов (asset: ${assetId}). Обновите медиа/таймлайн.` : "Motion overlay готов.");
+          onChanged?.();
+          break;
+        }
+        if (job.status === "failed" || job.status === "canceled") {
+          throw new Error(String(job.error || `Job ${job.status}`));
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setMotionBusy(false);
+    }
+  }
   async function handleGenerate(withMoodBg = false): Promise<void> {
     if (!trackId || generating) return;
     setGenerating(true);
@@ -176,6 +208,15 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
               title="Сгенерировать промо и подобрать mood-фон (цвет по настроению трека)"
             >
               Промо + mood-фон
+            </button>
+            <button
+              type="button"
+              className="editor-chip-btn"
+              disabled={generating || motionBusy || !trackId}
+              onClick={() => void handleMotionOverlay()}
+              title="Собрать motion overlay (Remotion) и зарегистрировать как ассет"
+            >
+              {motionBusy ? "Motion..." : "Motion overlay"}
             </button>
           </div>
 
