@@ -548,7 +548,9 @@ class FootageService:
 
         mood = (track.mood or "").lower().strip()
         bpm = float(track.bpm or 0.0)
-        key = (track.key or "").lower().strip()
+        key_note = (getattr(track, "key_note", None) or "").lower().strip()
+        key_mode = (getattr(track, "key_mode", None) or "").lower().strip()
+        key = f"{key_note} {key_mode}".strip()
         # Simple keyword hint from lyrics (if present)
         lyrics_hint = ""
         try:
