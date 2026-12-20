@@ -70,7 +70,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     setError(null);
     setNotice(null);
     try {
-      const started = await startMotionOverlayRender(trackId, "webm");
+      const started = await startMotionOverlayRender(trackId, "webm", true);
       const jobId = (started as any).job_id || (started as any).job?.id;
       if (!jobId) throw new Error("Не удалось запустить motion overlay job");
       setNotice("Motion overlay: рендер запущен...");
@@ -78,7 +78,10 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
         const job = await getJob(jobId);
         if (job.status === "done") {
           const assetId = (job.result as any)?.overlay_asset_id;
-          setNotice(assetId ? `Motion overlay готов (asset: ${assetId}). Обновите медиа/таймлайн.` : "Motion overlay готов.");
+          const attached = Boolean((job.result as any)?.attached_to_timeline);
+          setNotice(assetId
+            ? `Motion overlay готов (asset: ${assetId})${attached ? ", добавлен в таймлайн" : ""}.`
+            : "Motion overlay готов.");
           onChanged?.();
           break;
         }
@@ -216,7 +219,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
               onClick={() => void handleMotionOverlay()}
               title="Собрать motion overlay (Remotion) и зарегистрировать как ассет"
             >
-              {motionBusy ? "Motion..." : "Motion overlay"}
+              {motionBusy ? "Motion..." : "Motion overlay в таймлайн"}
             </button>
           </div>
 

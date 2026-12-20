@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from app.contracts.edl import EditDecisionList, VideoSegment, VideoTrack
 from app.db.models import Asset, Project, Track, User, Workspace
 from app.drive.client import DriveClient
 from app.drive.service import DriveService
@@ -54,6 +56,7 @@ def make_render_motion_overlay_handler(
         format_name = str(payload.get("format") or "webm").lower().strip()
         if format_name not in {"webm", "mp4"}:
             format_name = "webm"
+        attach_to_timeline = bool(payload.get("attach_to_timeline", False))
 
         project = ctx.db.get(Project, ctx.project_id)
         if project is None or project.deleted_at is not None:
@@ -177,6 +180,29 @@ def make_render_motion_overlay_handler(
         else:
             asset_id = existing.id
 
+        attached = False
+        if attach_to_timeline:
+            try:
+                edl_path = project_dir / "tracks" / track.id / "edl.json"
+                if edl_path.is_file():
+                    edl = EditDecisionList.model_validate_json(edl_path.read_text(encoding="utf-8"))
+                    overlay_seg = VideoSegment.model_validate(
+                        {
+                            "asset_id": asset_id,
+                            "in": 0.0,
+                            "out": float(motion_input.duration_sec),
+                            "timeline_start": 0.0,
+                            "timeline_end": float(min(motion_input.duration_sec, edl.duration_sec)),
+                            "opacity": 1.0,
+                        }
+                    )
+                    # add as top overlay track
+                    edl.video_tracks.append(VideoTrack(name="motion_overlay", segments=[overlay_seg]))
+                    edl_path.write_text(json.dumps(edl.model_dump(mode="json", by_alias=True), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                    attached = True
+            except Exception:
+                attached = False
+
         ctx.progress("done", 1.0)
         rel_out = out_path.relative_to(project_dir).as_posix()
         return {
@@ -186,6 +212,7 @@ def make_render_motion_overlay_handler(
             "overlay_asset_id": asset_id,
             "format": format_name,
             "duration_sec": motion_input.duration_sec,
+            "attached_to_timeline": attached,
         }
 
     return handle
