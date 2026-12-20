@@ -42,8 +42,11 @@ class MotionService:
         track, project = self.tracks.get_track(workspace, track_id)
 
         duration = float(track.duration_sec or 0.0)
-        fps = int(project.settings.fps or 30)
-        resolution = (int(project.settings.width), int(project.settings.height))
+        settings_json = project.settings_json if isinstance(project.settings_json, dict) else {}
+        fps = int(settings_json.get("fps") or 30)
+        width = int(settings_json.get("width") or 1080)
+        height = int(settings_json.get("height") or 1920)
+        resolution = (width, height)
 
         # Analysis (optional)
         analysis_obj = None
