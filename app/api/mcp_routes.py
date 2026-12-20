@@ -23,10 +23,13 @@ from app.motion.service import MotionService
 router = APIRouter(prefix="/api/mcp", tags=["mcp"])
 
 TOOLS: list[dict[str, Any]] = [
+    {"name": "tracks.analyze.start", "description": "Start track analysis job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "classifier": {"type": "string"}, "activate": {"type": "boolean"}}, "required": ["track_id"]}},
+    {"name": "tracks.lyrics.transcribe.start", "description": "Start lyrics transcription job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "provider": {"type": "string"}, "duration_limit_sec": {"type": "number"}, "text": {"type": "string"}}, "required": ["track_id"]}},
     {"name": "tracks.motion.build", "description": "Build and persist motion_input.json for a track", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}}, "required": ["track_id"]}},
     {"name": "tracks.motion.render_overlay", "description": "Start motion overlay render job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "format": {"type": "string", "enum": ["webm", "mp4"]}, "attach_to_timeline": {"type": "boolean"}}, "required": ["track_id"]}},
     {"name": "tracks.footage.plan", "description": "Start footage planning job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "mood": {"type": "string"}, "provider": {"type": "string"}, "max_segments": {"type": "integer"}, "segment_duration_sec": {"type": "number"}, "prefer_landscape": {"type": "boolean"}, "relevance_mode": {"type": "string"}, "allow_fallback_background": {"type": "boolean"}}, "required": ["track_id"]}},
     {"name": "tracks.render.start", "description": "Start full render job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "quality": {"type": "string"}, "output_mode": {"type": "string", "enum": ["video_audio", "audio_only", "video_and_audio"]}}, "required": ["track_id"]}},
+    {"name": "tracks.render.export_drive", "description": "Export render result to connected Google Drive", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}, "variant": {"type": "integer"}, "qa_strict": {"type": "boolean"}}, "required": ["job_id"]}},
     {"name": "jobs.get", "description": "Get job status/result", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
 ]
 
@@ -67,6 +70,22 @@ def mcp_rpc(
         if method == "tools/call":
             name = params.get("name")
             arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+
+            if name == "tracks.analyze.start":
+                track, project = tracks.get_track(auth.workspace, str(arguments["track_id"]))
+                job = tracks.start_analysis(project=project, track=track, classifier=arguments.get("classifier"), activate=bool(arguments.get("activate", True)))
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
+            if name == "tracks.lyrics.transcribe.start":
+                track, project = tracks.get_track(auth.workspace, str(arguments["track_id"]))
+                session = database.session_factory()
+                try:
+                    job = create_job(session, job_type="transcribe_lyrics", project_id=project.id, payload={"track_id": track.id, "provider": arguments.get("provider"), "duration_limit_sec": arguments.get("duration_limit_sec"), "text": arguments.get("text")})
+                finally:
+                    session.close()
+                runtime.submit(job.id, "transcribe_lyrics")
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
             if name == "tracks.motion.build":
                 svc = MotionService(db=projects.db, settings=settings, projects=projects, tracks=tracks, lyrics=lyrics, promo=promo)
                 motion, rel = svc.build_and_save_input(workspace=auth.workspace, user=auth.user, track_id=str(arguments["track_id"]))
@@ -112,6 +131,16 @@ def mcp_rpc(
                     session.close()
                 runtime.submit(job.id, "render_video")
                 return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
+            if name == "tracks.render.export_drive":
+                result = render.export_to_drive(
+                    user=auth.user,
+                    workspace=auth.workspace,
+                    job_id=str(arguments["job_id"]),
+                    variant=int(arguments.get("variant") or 1),
+                    qa_strict=bool(arguments.get("qa_strict", False)),
+                )
+                return ok({"content": [{"type": "json", "json": result}]})
 
             if name == "jobs.get":
                 session = database.session_factory()
