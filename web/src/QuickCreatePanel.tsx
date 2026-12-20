@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { transcribeTrackLyrics } from "./editor/lyricsApi";
 import {
   ApiError,
   analyzeTrack,
@@ -187,13 +188,23 @@ export function QuickCreatePanel({
         setSteps([...next]);
       }
 
-      next = setStep(next, "lyrics", { state: "running", detail: "Проверяем лирику..." });
+      next = setStep(next, "lyrics", { state: "running", detail: "Распознаём/таймим текст..." });
       setSteps([...next]);
-      try { await generateLyricsDraft(selected.id); next = setStep(next, "lyrics", { state: "done", detail: "Готово" }); }
+      try {
+        try {
+          const started = await transcribeTrackLyrics(selected.id, { durationLimitSec: PREVIEW_SECONDS });
+          const jobId = (started as any).job_id || (started as any).job?.id;
+          if (jobId) {
+            await waitJob(jobId, (j) => { setSteps((cur) => setStep(cur, "lyrics", { state: "running", detail: j.stage || j.status })); });
+          }
+          next = setStep(next, "lyrics", { state: "done", detail: "Субтитры готовы (ASR)" });
+        } catch {
+          await generateLyricsDraft(selected.id);
+          next = setStep(next, "lyrics", { state: "done", detail: "Черновик субтитров" });
+        }
+      }
       catch (err) { next = setStep(next, "lyrics", { state: "error", detail: `Пропуск: ${errText(err)}` }); }
-      setSteps([...next]);
-
-      next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
+      setSteps([...next]);next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
       setSteps([...next]);
       const planned = await planFootage(selected.id, { variant: 1, keep_locked: false, allow_fallback_background: backgroundMode !== "footage", background_mode: backgroundMode, start_mode: "start" });
       await waitJob(planned.job.id, (j) => { setSteps((cur) => setStep(cur, "plan", { state: "running", detail: j.stage || j.status })); });
@@ -270,19 +281,23 @@ export function QuickCreatePanel({
       }
 
       // 2. Lyrics draft
-      next = setStep(next, "lyrics", { state: "running", detail: "Готовим черновик..." });
+      next = setStep(next, "lyrics", { state: "running", detail: "Распознаём/таймим текст..." });
       setSteps([...next]);
       try {
-        await generateLyricsDraft(selected.id, PREVIEW_SECONDS);
-        next = setStep(next, "lyrics", { state: "done", detail: "Черновик готов (можно отредактировать)" });
-      } catch (err) {
-        // Non-fatal: plan can still work without lyrics
-        next = setStep(next, "lyrics", { state: "error", detail: `Пропуск: ${errText(err)}` });
+        try {
+          const started = await transcribeTrackLyrics(selected.id, {});
+          const jobId = (started as any).job_id || (started as any).job?.id;
+          if (jobId) {
+            await waitJob(jobId, (j) => { setSteps((cur) => setStep(cur, "lyrics", { state: "running", detail: j.stage || j.status })); });
+          }
+          next = setStep(next, "lyrics", { state: "done", detail: "Субтитры готовы (ASR)" });
+        } catch {
+          await generateLyricsDraft(selected.id);
+          next = setStep(next, "lyrics", { state: "done", detail: "Черновик субтитров" });
+        }
       }
-      setSteps([...next]);
-
-      // 3. Footage plan
-      next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
+      catch (err) { next = setStep(next, "lyrics", { state: "error", detail: `Пропуск: ${errText(err)}` }); }
+      setSteps([...next]);next = setStep(next, "plan", { state: "running", detail: "Собираем план..." });
       setSteps([...next]);
       const planned = await planFootage(selected.id, {
         variant: 1,
