@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { ApiError, createTrack, listTracks, type ProjectManifest } from "../api";
+import { ApiError, assetStreamUrl, createTrack, listTracks, type ProjectManifest } from "../api";
 import { importAssetFromUrl, type EdlBundle, type EditDecisionList, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
@@ -247,6 +247,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const extraAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
@@ -350,6 +351,26 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const currentSource = currentSegment ? footage.find((it) => it.asset_id === currentSegment.asset_id)?.stream_url : undefined;
   const timelineVideoUrl = currentProxyUrl ?? currentSource ?? "";
   const audioUrl = preview?.audio_url ?? "";
+
+  const extraAudios = useMemo(() => {
+    const arr = (bundle?.edl?.audio_tracks ?? []) as any[];
+    return arr.map((at, i) => {
+      const start = Number(at.timeline_start ?? 0);
+      const end = Number(at.timeline_end ?? start);
+      const inSec = Number(at.in ?? 0);
+      const outSec = Number(at.out ?? (inSec + Math.max(0, end - start)));
+      return {
+        id: `extra-audio-${i}`,
+        assetId: String(at.asset_id ?? ''),
+        src: at.asset_id ? assetStreamUrl(String(at.asset_id)) : '',
+        start,
+        end,
+        inSec,
+        outSec,
+        volume: Math.max(0, Math.min(4, Number(at.volume ?? 1))),
+      };
+    }).filter((x) => x.assetId && x.end > x.start);
+  }, [bundle?.edl?.audio_tracks]);
   const renderedVideoUrl = renderQueue.selectedJob && renderQueue.selectedJob.status === "done"
     ? ds.renderFileUrl(renderQueue.selectedJob.id, renderQueue.selectedVariant || 1)
     : "";
@@ -438,6 +459,30 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (playing) { void v?.play().catch(() => undefined); void a?.play().catch(() => undefined); }
     else { v?.pause(); a?.pause(); }
   }, [playing]);
+
+  // Sync extra audio tracks (preview support; basic)
+  useEffect(() => {
+    const useSeparateAudio = !(previewMode === "render" && renderedVideoUrl);
+    for (const ex of extraAudios) {
+      const el = extraAudioRefs.current[ex.id];
+      if (!el) continue;
+      const active = useSeparateAudio && playing && playhead >= ex.start && playhead < ex.end;
+      const want = ex.inSec + Math.max(0, playhead - ex.start);
+      if (Math.abs((el.currentTime || 0) - want) > 0.35) {
+        try { el.currentTime = Math.max(0, want); } catch { /* ignore */ }
+      }
+      const trackMuted = tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio" && it.assetId === ex.assetId));
+      el.muted = !useSeparateAudio || trackMuted;
+      el.volume = clamp(ex.volume, 0, 1);
+      if (active) { void el.play().catch(() => undefined); }
+      else { el.pause(); }
+    }
+    // pause removed ones
+    for (const [id, el] of Object.entries(extraAudioRefs.current)) {
+      if (!el) continue;
+      if (!extraAudios.some((x) => x.id === id)) { try { el.pause(); } catch {} }
+    }
+  }, [extraAudios, playhead, playing, tracks, items, previewMode, renderedVideoUrl]);
 
   // when segment/source changes, seek to correct in-point
   useEffect(() => {
@@ -1225,6 +1270,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
               )}
             </div>
             {audioUrl && <audio ref={audioRef} src={audioUrl} preload="auto" />}
+            {extraAudios.map((ex) => (
+              <audio
+                key={ex.id}
+                ref={(el) => { extraAudioRefs.current[ex.id] = el; }}
+                src={ex.src}
+                preload="auto"
+              />
+            ))}
           </div>
 
           <div className="editor-player-bar">
