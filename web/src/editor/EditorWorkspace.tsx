@@ -369,6 +369,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         inSec,
         outSec,
         volume: Math.max(0, Math.min(4, Number(at.volume ?? 1))),
+        fadeIn: Math.max(0, Number(at.fade_in ?? 0)),
+        fadeOut: Math.max(0, Number(at.fade_out ?? 0)),
       };
     }).filter((x) => x.assetId && x.end > x.start);
   }, [bundle?.edl?.audio_tracks]);
@@ -453,7 +455,17 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (Math.abs(a.currentTime - playhead) > 0.35) {
       try { a.currentTime = clamp(playhead, 0, duration); } catch { /* ignore */ }
     }
-  }, [playhead, tracks, items, duration, previewMode, renderedVideoUrl]);
+    const edlAudio = bundle?.edl?.audio as any;
+    const vol = Math.max(0, Math.min(4, Number(edlAudio?.volume ?? 1)));
+    const fadeIn = Math.max(0, Number(edlAudio?.fade_in ?? 0));
+    const fadeOut = Math.max(0, Number(edlAudio?.fade_out ?? 0));
+    const local = Math.max(0, playhead - Number(edlAudio?.timeline_start ?? 0));
+    const dur = Math.max(0.001, Number(edlAudio?.timeline_end ?? duration) - Number(edlAudio?.timeline_start ?? 0));
+    let gain = vol;
+    if (fadeIn > 0) gain *= clamp(local / fadeIn, 0, 1);
+    if (fadeOut > 0) gain *= clamp((dur - local) / fadeOut, 0, 1);
+    a.volume = clamp(gain, 0, 1);
+  }, [playhead, tracks, items, duration, previewMode, renderedVideoUrl, bundle?.edl?.audio]);
 
   // Playback sync (single source of truth = video element when present)
   useEffect(() => {
@@ -463,20 +475,27 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     else { v?.pause(); a?.pause(); }
   }, [playing]);
 
-  // Sync extra audio tracks (preview support; basic)
+  // Sync extra audio tracks (preview support; basic fades/volume)
   useEffect(() => {
     const useSeparateAudio = !(previewMode === "render" && renderedVideoUrl);
     for (const ex of extraAudios) {
       const el = extraAudioRefs.current[ex.id];
       if (!el) continue;
       const active = useSeparateAudio && playing && playhead >= ex.start && playhead < ex.end;
-      const want = ex.inSec + Math.max(0, playhead - ex.start);
+      const local = Math.max(0, playhead - ex.start);
+      const want = ex.inSec + local;
       if (Math.abs((el.currentTime || 0) - want) > 0.35) {
         try { el.currentTime = Math.max(0, want); } catch { /* ignore */ }
       }
       const trackMuted = tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio" && it.assetId === ex.assetId));
       el.muted = !useSeparateAudio || trackMuted;
-      el.volume = clamp(ex.volume, 0, 1);
+      const dur = Math.max(0.001, ex.end - ex.start);
+      let gain = ex.volume;
+      const fadeIn = Number((ex as any).fadeIn ?? 0);
+      const fadeOut = Number((ex as any).fadeOut ?? 0);
+      if (fadeIn > 0) gain *= clamp(local / fadeIn, 0, 1);
+      if (fadeOut > 0) gain *= clamp((dur - local) / fadeOut, 0, 1);
+      el.volume = clamp(gain, 0, 1); // browser limit; full >1 gain is in render
       if (active) { void el.play().catch(() => undefined); }
       else { el.pause(); }
     }
