@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter
+
+from app.api.deps import (
+    AuthDep,
+    DatabaseDep,
+    FootageServiceDep,
+    JobRuntimeDep,
+    LyricsServiceDep,
+    ProjectServiceDep,
+    PromoServiceDep,
+    RenderServiceDep,
+    SettingsDep,
+    TrackServiceDep,
+)
+from app.db.models import Job, Project
+from app.jobs.service import create_job, job_dict
+from app.motion.service import MotionService
+
+router = APIRouter(prefix="/api/mcp", tags=["mcp"])
+
+TOOLS: list[dict[str, Any]] = [
+    {"name": "tracks.motion.build", "description": "Build and persist motion_input.json for a track", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}}, "required": ["track_id"]}},
+    {"name": "tracks.motion.render_overlay", "description": "Start motion overlay render job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "format": {"type": "string", "enum": ["webm", "mp4"]}, "attach_to_timeline": {"type": "boolean"}}, "required": ["track_id"]}},
+    {"name": "tracks.footage.plan", "description": "Start footage planning job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "mood": {"type": "string"}, "provider": {"type": "string"}, "max_segments": {"type": "integer"}, "segment_duration_sec": {"type": "number"}, "prefer_landscape": {"type": "boolean"}, "relevance_mode": {"type": "string"}, "allow_fallback_background": {"type": "boolean"}}, "required": ["track_id"]}},
+    {"name": "tracks.render.start", "description": "Start full render job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "quality": {"type": "string"}, "output_mode": {"type": "string", "enum": ["video_audio", "audio_only", "video_and_audio"]}}, "required": ["track_id"]}},
+    {"name": "jobs.get", "description": "Get job status/result", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
+]
+
+
+@router.get("/tools")
+def list_tools() -> dict[str, Any]:
+    return {"tools": TOOLS}
+
+
+@router.post("/rpc")
+def mcp_rpc(
+    body: dict[str, Any],
+    auth: AuthDep,
+    settings: SettingsDep,
+    projects: ProjectServiceDep,
+    tracks: TrackServiceDep,
+    lyrics: LyricsServiceDep,
+    promo: PromoServiceDep,
+    footage: FootageServiceDep,
+    render: RenderServiceDep,
+    database: DatabaseDep,
+    runtime: JobRuntimeDep,
+) -> dict[str, Any]:
+    req_id = body.get("id")
+    method = body.get("method")
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+
+    def ok(result: Any) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    def err(code: int, message: str) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    try:
+        if method == "tools/list":
+            return ok({"tools": TOOLS})
+
+        if method == "tools/call":
+            name = params.get("name")
+            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            if name == "tracks.motion.build":
+                svc = MotionService(db=projects.db, settings=settings, projects=projects, tracks=tracks, lyrics=lyrics, promo=promo)
+                motion, rel = svc.build_and_save_input(workspace=auth.workspace, user=auth.user, track_id=str(arguments["track_id"]))
+                return ok({"content": [{"type": "json", "json": {"path": rel, "motion_input": motion.model_dump(mode="json")}}]})
+
+            if name == "tracks.motion.render_overlay":
+                track, project = tracks.get_track(auth.workspace, str(arguments["track_id"]))
+                session = database.session_factory()
+                try:
+                    job = create_job(session, job_type="render_motion_overlay", project_id=project.id, payload={"track_id": track.id, "format": str(arguments.get("format") or "webm"), "attach_to_timeline": bool(arguments.get("attach_to_timeline", False))})
+                finally:
+                    session.close()
+                runtime.submit(job.id, "render_motion_overlay")
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
+            if name == "tracks.footage.plan":
+                track_id = str(arguments["track_id"])
+                track, project = tracks.get_track(auth.workspace, track_id)
+                session = database.session_factory()
+                try:
+                    job = create_job(session, job_type="plan_footage", project_id=project.id, payload={
+                        "track_id": track.id,
+                        "mood": arguments.get("mood"),
+                        "provider": arguments.get("provider"),
+                        "max_segments": arguments.get("max_segments"),
+                        "segment_duration_sec": arguments.get("segment_duration_sec"),
+                        "prefer_landscape": bool(arguments.get("prefer_landscape", True)),
+                        "relevance_mode": arguments.get("relevance_mode"),
+                        "allow_fallback_background": bool(arguments.get("allow_fallback_background", False)),
+                    })
+                finally:
+                    session.close()
+                runtime.submit(job.id, "plan_footage")
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
+            if name == "tracks.render.start":
+                track_id = str(arguments["track_id"])
+                track, project = tracks.get_track(auth.workspace, track_id)
+                session = database.session_factory()
+                try:
+                    job = create_job(session, job_type="render_video", project_id=project.id, payload={"track_id": track.id, "quality": str(arguments.get("quality") or "preview"), "output_mode": str(arguments.get("output_mode") or "video_audio")})
+                finally:
+                    session.close()
+                runtime.submit(job.id, "render_video")
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
+
+            if name == "jobs.get":
+                session = database.session_factory()
+                try:
+                    job = session.get(Job, str(arguments["job_id"]))
+                    if job is None:
+                        return err(404, "Job not found")
+                    project = session.get(Project, job.project_id)
+                    if project is None or project.workspace_id != auth.workspace.id:
+                        return err(404, "Job not found")
+                    return ok({"content": [{"type": "json", "json": {"job": job_dict(job)}}]})
+                finally:
+                    session.close()
+
+            return err(-32601, f"Unknown tool: {name}")
+
+        return err(-32601, f"Unknown method: {method}")
+    except KeyError as exc:
+        return err(-32602, f"Missing argument: {exc}")
+    except Exception as exc:
+        return err(-32000, str(exc))
