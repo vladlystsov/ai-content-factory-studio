@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.contracts.motion import MotionRenderInput, MotionScene
+from app.contracts.project import ensure_relative_path
 from app.db.models import User, Workspace
 from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
@@ -32,6 +34,9 @@ class MotionService:
         self.tracks = tracks
         self.lyrics = lyrics
         self.promo = promo
+
+    def motion_input_rel_path(self, track_id: str) -> str:
+        return f"motion/{track_id}/motion_input.json"
 
     def build_input(self, *, workspace: Workspace, user: User, track_id: str) -> MotionRenderInput:
         track, project = self.tracks.get_track(workspace, track_id)
@@ -111,6 +116,16 @@ class MotionService:
             promo=promo_payload,
             scenes=scenes,
         )
+
+    def build_and_save_input(self, *, workspace: Workspace, user: User, track_id: str) -> tuple[MotionRenderInput, str]:
+        motion = self.build_input(workspace=workspace, user=user, track_id=track_id)
+        track, project = self.tracks.get_track(workspace, track_id)
+        project_dir = self.projects.project_dir(user.id, project.id)
+        rel = ensure_relative_path(self.motion_input_rel_path(track.id))
+        path = project_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(motion.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return motion, rel
 
 
 def _palette_for_mood(mood: str | None) -> list[str]:
