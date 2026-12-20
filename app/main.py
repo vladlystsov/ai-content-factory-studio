@@ -37,6 +37,7 @@ from app.footage.handler import (
 )
 from app.jobs.runtime import JobRuntime
 from app.lyrics.handler import make_transcribe_lyrics_handler
+from app.motion.handler import make_render_motion_overlay_handler
 from app.paths import bundle_root
 from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
@@ -102,6 +103,11 @@ def create_app(
                 drive_factory=resolved_drive_factory,
             ),
             "render_video": make_render_video_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
+            "render_motion_overlay": make_render_motion_overlay_handler(
                 cipher=cipher,
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,

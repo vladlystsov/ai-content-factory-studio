@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from app.db.models import Project, Track, User, Workspace
+from app.drive.client import DriveClient
+from app.drive.service import DriveService
+from app.jobs.runtime import JobCancelled, JobContext, JobHandler
+from app.lyrics.service import LyricsService
+from app.motion.service import MotionService
+from app.projects.service import ProjectService
+from app.promo.service import PromoService
+from app.security.crypto import TokenCipher
+from app.tracks.service import TrackService
+
+
+def _find_npx() -> str | None:
+    return shutil.which("npx") or shutil.which("npx.cmd")
+
+
+def make_render_motion_overlay_handler(
+    *,
+    cipher: TokenCipher,
+    oauth: Any,
+    drive_factory: Callable[[str], DriveClient],
+) -> JobHandler:
+    def handle(ctx: JobContext) -> dict[str, Any]:
+        payload = dict(ctx.payload or {})
+        track_id = str(payload.get("track_id") or "")
+        format_name = str(payload.get("format") or "webm").lower().strip()
+        if format_name not in {"webm", "mp4"}:
+            format_name = "webm"
+
+        project = ctx.db.get(Project, ctx.project_id)
+        if project is None or project.deleted_at is not None:
+            raise RuntimeError("Проект не найден")
+        track = ctx.db.get(Track, track_id)
+        if track is None or track.project_id != project.id:
+            raise RuntimeError("Трек не найден")
+        workspace = ctx.db.get(Workspace, project.workspace_id)
+        if workspace is None:
+            raise RuntimeError("Workspace не найден")
+        user = ctx.db.get(User, workspace.user_id)
+        if user is None:
+            raise RuntimeError("Пользователь не найден")
+
+        ctx.progress("preparing", 0.05)
+        ctx.check_cancelled()
+
+        drive = DriveService(
+            db=ctx.db,
+            settings=ctx.settings,
+            cipher=cipher,
+            oauth=oauth,
+            drive_factory=drive_factory,
+        )
+        projects = ProjectService(
+            db=ctx.db,
+            settings=ctx.settings,
+            device_id=ctx.settings.device_id or f"worker-{uuid.uuid4().hex[:8]}",
+            drive=drive,
+        )
+        tracks = TrackService(db=ctx.db, settings=ctx.settings, projects=projects)
+        lyrics = LyricsService(settings=ctx.settings, projects=projects, tracks=tracks)
+        promo = PromoService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks)
+        motion = MotionService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks, lyrics=lyrics, promo=promo)
+
+        motion_input, motion_rel = motion.build_and_save_input(workspace=workspace, user=user, track_id=track.id)
+        ctx.progress("motion input ready", 0.15)
+        ctx.check_cancelled()
+
+        npx = _find_npx()
+        if npx is None:
+            raise RuntimeError("npx/Node.js не найден. Установите Node.js и выполните npm install в папке remotion/.")
+
+        remotion_dir = (ctx.settings.workspace_root.parent / "remotion").resolve()
+        # In packaged/dev runs workspace_root may be .../workspace; remotion is next to repo root.
+        if not remotion_dir.exists():
+            # fallback: repo root relative to this file
+            remotion_dir = (Path(__file__).resolve().parents[2] / "remotion")
+        if not remotion_dir.exists():
+            raise RuntimeError("Папка remotion/ не найдена")
+
+        project_dir = projects.project_dir(user.id, project.id)
+        out_dir = project_dir / "motion" / track.id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_name = "motion_overlay.webm" if format_name == "webm" else "motion_overlay.mp4"
+        out_path = out_dir / out_name
+        props_path = project_dir / motion_rel
+
+        # Prefer local remotion install to avoid accidental downloads.
+        if (remotion_dir / "node_modules").exists():
+            cmd = [npx, "--no-install", "remotion", "render", "src/index.ts", "ACFMotion", str(out_path), f"--props={props_path}"]
+        else:
+            cmd = [npx, "--yes", "remotion", "render", "src/index.ts", "ACFMotion", str(out_path), f"--props={props_path}"]
+        if format_name == "webm":
+            cmd += ["--codec=vp8", "--pixel-format=yuva420p", "--image-format=png"]
+        else:
+            cmd += ["--codec=h264"]
+
+        ctx.progress("rendering remotion", 0.25)
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=str(remotion_dir),
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+                shell=False,
+            )
+        except JobCancelled:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"Не удалось запустить Remotion: {exc}") from exc
+
+        if completed.returncode != 0:
+            stderr = (completed.stderr or completed.stdout or "").strip()
+            tail = "\n".join(stderr.splitlines()[-20:])
+            raise RuntimeError(f"Remotion render failed:\n{tail[:2000]}")
+
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise RuntimeError("Remotion не создал выходной файл")
+
+        ctx.progress("done", 1.0)
+        rel_out = out_path.relative_to(project_dir).as_posix()
+        return {
+            "track_id": track.id,
+            "motion_input_path": motion_rel,
+            "overlay_path": rel_out,
+            "format": format_name,
+            "duration_sec": motion_input.duration_sec,
+        }
+
+    return handle
