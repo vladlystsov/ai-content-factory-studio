@@ -2199,3 +2199,35 @@
   .editor-left, .editor-center, .editor-right { max-height: none; overflow: visible; }
   .editor-timeline-capcut { min-height: 220px; flex-basis: 220px; }
 }
+
+
+/* === Concat-like pass 3: transport/timeline polish === */
+.editor-transport {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:40px;
+}
+.editor-transport .editor-time {
+  font-variant-numeric: tabular-nums;
+  color:#c9ced4;
+  font-size:12px;
+  min-width:96px;
+}
+.editor-seek { flex:1; min-width:120px; }
+.editor-left { display:flex; flex-direction:column; }
+.editor-right { display:flex; flex-direction:column; }
+.editor-inspector-body { overflow:auto; min-height:0; padding:8px; }
+.editor-tabs { display:flex; gap:4px; flex-wrap:wrap; padding:8px; border-bottom:1px solid #2a2d31; }
+.editor-tab {
+  background:#1a1d21; border:1px solid #2f3338; color:#b8bcc2; border-radius:6px;
+  padding:5px 8px; font-size:11px; cursor:pointer;
+}
+.editor-tab:hover { background:#24282d; color:#eef1f4; }
+.editor-tab.editor-tab-active { background:#2f3a4a; border-color:#4f7cff; color:#fff; }
+.editor-timeline-head { background:#16181b; }
+.editor-track-head {
+  font-size:11px; color:#c2c8cf;
+}
+.editor-track-toggle { color:#8f969e; }
+.editor-timeline-empty, .editor-preview-empty-sub { color:#8d949d; }
