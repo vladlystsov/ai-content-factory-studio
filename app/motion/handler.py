@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import uuid
@@ -22,6 +23,23 @@ from app.tracks.service import TrackService
 
 def _find_npx() -> str | None:
     return shutil.which("npx") or shutil.which("npx.cmd")
+
+
+def _find_browser_executable() -> str | None:
+    candidates = [
+        os.environ.get("ACF_REMOTION_BROWSER_EXECUTABLE"),
+        shutil.which("chrome"),
+        shutil.which("google-chrome"),
+        shutil.which("msedge"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    ]
+    for c in candidates:
+        if c and Path(c).exists():
+            return str(Path(c))
+    return None
 
 
 def make_render_motion_overlay_handler(
@@ -99,6 +117,9 @@ def make_render_motion_overlay_handler(
             cmd = [npx, "--no-install", "remotion", "render", "src/index.ts", "ACFMotion", str(out_path), f"--props={props_path}"]
         else:
             cmd = [npx, "--yes", "remotion", "render", "src/index.ts", "ACFMotion", str(out_path), f"--props={props_path}"]
+        browser = _find_browser_executable()
+        if browser:
+            cmd += [f"--browser-executable={browser}"]
         if format_name == "webm":
             cmd += ["--codec=vp8", "--pixel-format=yuva420p", "--image-format=png"]
         else:
