@@ -81,9 +81,19 @@ def _ffmpeg_escape_filter_path(path: Path) -> str:
 
 
 def _force_keyframes_expr(cuts_sec: list[float]) -> str:
-    # Keep keyframes on cuts; include a small epsilon to avoid float edge misses.
-    terms = [f"eq(t,{cut:.3f})" for cut in cuts_sec]
-    return "+".join(terms) if terms else "eq(t,0)"
+    # Keep keyframes on cuts; avoid overly long ffmpeg expressions on long timelines.
+    unique = sorted({round(float(c), 3) for c in cuts_sec if float(c) >= 0})
+    if not unique:
+        return "eq(t,0)"
+    max_terms = 60
+    if len(unique) > max_terms:
+        # Keep start/end and sample intermediate cuts.
+        step = max(1, (len(unique) - 1) // (max_terms - 1))
+        sampled = unique[::step]
+        if unique[-1] not in sampled:
+            sampled.append(unique[-1])
+        unique = sorted(set(sampled))
+    return "+".join(f"eq(t,{cut:.3f})" for cut in unique)
 
 
 class RenderService:
