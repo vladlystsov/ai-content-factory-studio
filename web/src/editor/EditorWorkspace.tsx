@@ -306,7 +306,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const duration = Math.max(0.1, bundle?.edl.duration_sec ?? manifest.track?.duration_sec ?? 12);
   const events = preview?.subtitle_events ?? [];
   const videoTracks = bundle?.edl.video_tracks ?? [];
-  const segments = videoTracks[0]?.segments ?? [];
+  const mainVideoTrack = videoTracks.find((t) => (t.segments?.length ?? 0) > 0) ?? videoTracks[0];
+  const segments = mainVideoTrack?.segments ?? [];
   const style: SubtitleStyle = selectedPreset?.config ?? DEFAULT_STYLE;
   const [width, height] = manifest.settings.resolution;
 
@@ -378,8 +379,10 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const activeOverlays = useMemo(() => {
     if (previewMode === "render" && renderedVideoUrl) return [];
+    const mainTi = Math.max(0, videoTracks.findIndex((t) => (t.segments?.length ?? 0) > 0));
     const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number }> = [];
-    for (let ti = 1; ti < videoTracks.length; ti++) {
+    for (let ti = 0; ti < videoTracks.length; ti++) {
+      if (ti === mainTi) continue;
       const trackUiId = `vtrack-${ti}`;
       const hidden = tracks.find((t) => t.id === trackUiId)?.hidden;
       if (hidden) continue;

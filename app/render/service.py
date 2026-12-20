@@ -207,6 +207,12 @@ class RenderService:
         parts: list[str] = []
         concat_inputs: list[str] = []
         main_track = edl.video_tracks[0]
+        if not main_track.segments:
+            for t in edl.video_tracks:
+                if t.segments:
+                    main_track = t
+                    break
+        overlay_tracks = [t for t in edl.video_tracks if t is not main_track]
         total_frames = max(1, round(edl.duration_sec * fps))
 
         def _append_black(index: int, frames: int) -> None:
@@ -262,7 +268,7 @@ class RenderService:
         # Overlay extra video tracks (skeleton: placed at timeline_start/end).
         current = "vbase"
         ov_idx = 0
-        for track in edl.video_tracks[1:]:
+        for track in overlay_tracks:
             for segment in track.segments:
                 if segment.asset_id not in source_labels:
                     continue
