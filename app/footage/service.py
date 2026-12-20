@@ -578,47 +578,42 @@ class FootageService:
         }
         color, color2 = palette.get(mood, ("#2a3550", "#0b1018"))
 
-        # Tonality (key): minor -> colder/darker, major -> warmer/brighter tint
-        is_minor = "minor" in key or key.endswith("m")
+        # Tonality (key): minor -> colder, major -> warmer (keep visible color)
+        is_minor = "minor" in key or key.endswith(" m") or key.endswith("m")
         is_major = "major" in key
         if is_minor:
-            color2 = "#04050a"
-        elif is_major and mood in {"happy", "energetic", "romantic", "calm"}:
-            # warm tint a bit
-            color = {"energetic": "#3a1a3f", "happy": "#3a3a1a", "romantic": "#3a1830", "calm": "#16302a"}.get(mood, color)
+            # deepen but don't go near-black
+            color2 = "#0a0d18"
+        elif is_major and mood in {"happy", "energetic", "romantic", "calm", "dreamy"}:
+            warm = {"energetic": "#6a2a7a", "happy": "#7a7a22", "romantic": "#7a2a55", "calm": "#2a7a66", "dreamy": "#4a4f9a"}
+            color = warm.get(mood, color)
 
-        # Speed (bpm): fast -> more contrast/saturated accent, slow -> deeper
+        # Speed (bpm): fast -> more contrast, slow -> deeper but still colored
         if bpm >= 130:
             if mood in {"dark", "aggressive", "melancholic", "sad"}:
-                color = "#2a0d18"
+                color = "#4a1830"
             elif mood in {"happy", "energetic"}:
-                color = "#3a1248"
+                color = "#7a2a8a"
         elif 0 < bpm <= 85:
-            color2 = "#050608"
+            color2 = "#0a1020"
 
-        # Text keywords (very light heuristic)
+        # Text keywords (light heuristic, RU/EN)
         text = lyrics_hint
-        if any(k in text for k in ["love", "люб", "heart", "серд"]):
-            color = "#2f1324" if not is_minor else "#220f1c"
-        if any(k in text for k in ["night", "ноч", "dark", "тьм", "тень"]):
-            color = "#0a0f1a"
-            color2 = "#020307"
+        if any(k in text for k in ["love", "любов", "сердц", "heart"]):
+            color = "#6a2048" if not is_minor else "#3a1830"
+        if any(k in text for k in ["night", "ноч", "dark", "тьма", "темн"]):
+            color = "#1a2450"
+            color2 = "#070a18"
         if any(k in text for k in ["sun", "солн", "light", "свет", "dream", "мечт"]) and not is_minor:
-            color = "#24321a"
+            color = "#4a5a24"
 
         # Final safety
         if not isinstance(color, str) or not color.startswith("#"):
-            color = "#121722"
+            color = "#2a3550"
         if not isinstance(color2, str) or not color2.startswith("#"):
-            color2 = "#05070b"
+            color2 = "#0b1018"
         safe_dur = max(10.0, min(float(duration_sec or 30.0), 120.0))
-        sig = hashlib.sha256(f"{mood}|{bpm}|{key}|{color}|{color2}".encode()).hexdigest()[:10]
-        name = f"auto_bg_{(track.mood or 'neutral').lower()}_{sig}_{width}x{height}.mp4"
-        rel = Path("assets") / "generated" / name
-        out_path = project_dir / rel
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        safe_dur = max(10.0, min(float(duration_sec or 30.0), 120.0))
-        sig = hashlib.sha256(f"{mood}|{bpm}|{key}|{color}|{color2}".encode()).hexdigest()[:10]
+        sig = hashlib.sha256(f"{mood}|{bpm}|{key}|{color}|{color2}|v2".encode()).hexdigest()[:10]
         name = f"auto_bg_{(track.mood or 'neutral').lower()}_{sig}_{width}x{height}.mp4"
         rel = Path("assets") / "generated" / name
         out_path = project_dir / rel
