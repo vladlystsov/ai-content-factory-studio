@@ -664,10 +664,10 @@ export function buildMotionInput(trackId: string): Promise<{ motion_input: any; 
   return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/motion/build`, { method: "POST" });
 }
 
-export function startMotionOverlayRender(trackId: string, format: "webm" | "mp4" = "webm"): Promise<{ job_id: string; job: any }> {
+export function startMotionOverlayRender(trackId: string, format: "webm" | "mp4" = "webm", attachToTimeline = false): Promise<{ job_id: string; job: any }> {
   return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/motion/render-overlay`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ format }),
+    body: JSON.stringify({ format, attach_to_timeline: attachToTimeline }),
   });
 }

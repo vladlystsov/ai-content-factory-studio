@@ -71,6 +71,7 @@ def build_motion_input(
 
 class MotionRenderRequest(ACFModel):
     format: str = Field(default="webm", pattern="^(webm|mp4)$")
+    attach_to_timeline: bool = False
 
 
 @router.post("/tracks/{track_id}/motion/render-overlay", status_code=status.HTTP_202_ACCEPTED)
@@ -93,6 +94,7 @@ def render_motion_overlay(
             payload={
                 "track_id": track.id,
                 "format": req.format,
+                "attach_to_timeline": req.attach_to_timeline,
             },
         )
     finally:
