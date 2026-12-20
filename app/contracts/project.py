@@ -110,6 +110,7 @@ class RenderRef(ACFModel):
     variant: int = Field(default=1, ge=1)
     qa_status: QaStatus | None = None
     video_path: str | None = None
+    audio_path: str | None = None
 
     @field_validator("path")
     @classmethod
@@ -119,6 +120,11 @@ class RenderRef(ACFModel):
     @field_validator("video_path")
     @classmethod
     def _validate_video_path(cls, value: str | None) -> str | None:
+        return ensure_relative_path(value) if value is not None else None
+
+    @field_validator("audio_path")
+    @classmethod
+    def _validate_audio_path(cls, value: str | None) -> str | None:
         return ensure_relative_path(value) if value is not None else None
 
 

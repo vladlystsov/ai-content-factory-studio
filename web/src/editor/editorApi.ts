@@ -405,12 +405,14 @@ export type RenderReportResponse = {
   manifest: RenderManifest;
   qa: QaReport;
   video_url: string | null;
+  audio_url?: string | null;
 };
 
 export type RenderRequest = {
   variants?: number;
   seed?: number | null;
   qa_strict?: boolean | null;
+  output_mode?: "video_audio" | "audio_only" | "both";
 };
 
 export type RenderVariantResult = {

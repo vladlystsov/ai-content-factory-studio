@@ -76,6 +76,7 @@ def make_render_video_handler(
         variants = int(payload.get("variants") or 1)
         seed = payload.get("seed")
         qa_strict = bool(payload.get("qa_strict", False))
+        output_mode = str(payload.get("output_mode") or "video_audio")
         ctx.progress("starting render", 0.02)
         user, workspace, project, track, service = _resolve_context(
             ctx,
@@ -92,6 +93,7 @@ def make_render_video_handler(
             variants=variants,
             seed=int(seed) if isinstance(seed, int) else None,
             qa_strict=qa_strict,
+            output_mode=output_mode,
             progress=lambda stage, value: ctx.progress(stage, value),
         )
 
