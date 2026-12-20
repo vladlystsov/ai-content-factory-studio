@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.contracts.motion import MotionRenderInput, MotionScene
+from app.db.models import User, Workspace
+from app.lyrics.service import LyricsService
+from app.projects.service import ProjectService
+from app.promo.service import PromoService
+from app.tracks.service import TrackService
+
+
+class MotionService:
+    """Builds deterministic motion-render inputs from existing ACF artifacts."""
+
+    def __init__(
+        self,
+        *,
+        db: Session,
+        settings: Settings,
+        projects: ProjectService,
+        tracks: TrackService,
+        lyrics: LyricsService,
+        promo: PromoService,
+    ) -> None:
+        self.db = db
+        self.settings = settings
+        self.projects = projects
+        self.tracks = tracks
+        self.lyrics = lyrics
+        self.promo = promo
+
+    def build_input(self, *, workspace: Workspace, user: User, track_id: str) -> MotionRenderInput:
+        track, project = self.tracks.get_track(workspace, track_id)
+
+        duration = float(track.duration_sec or 0.0)
+        fps = int(project.settings.fps or 30)
+        resolution = (int(project.settings.width), int(project.settings.height))
+
+        # Analysis (optional)
+        analysis_obj = None
+        beats: list[float] = []
+        sections: list[dict[str, Any]] = []
+        mood = (track.mood or None)
+        try:
+            analysis_obj, _rel, _rev, _ver = self.tracks.analysis_bundle(user=user, project=project, track=track)
+        except Exception:
+            analysis_obj = None
+        if analysis_obj is not None:
+            duration = duration or float(analysis_obj.duration_sec or 0.0)
+            beats = [float(b) for b in (analysis_obj.beat_times or [])]
+            sections = [
+                {"label": s.label, "start_sec": float(s.start), "end_sec": float(s.end)}
+                for s in (analysis_obj.sections or [])
+            ]
+            if not mood and analysis_obj.mood and analysis_obj.mood.primary:
+                mood = analysis_obj.mood.primary
+
+        # Lyrics (optional)
+        lyrics_lines: list[dict[str, Any]] = []
+        try:
+            bundle = self.lyrics.get(user=user, workspace=workspace, track_id=track.id)
+            doc = bundle.document
+            for line in (doc.lines or []):
+                lyrics_lines.append({
+                    "id": line.id,
+                    "start_sec": round(line.start_ms / 1000.0, 3),
+                    "end_sec": round(line.end_ms / 1000.0, 3),
+                    "text": line.text,
+                })
+        except Exception:
+            lyrics_lines = []
+
+        # Promo (optional)
+        promo_payload: dict[str, Any] | None = None
+        try:
+            bundle = self.promo.get_promo(user=user, workspace=workspace, track_id=track.id)
+            promo_payload = bundle.plan.model_dump(mode="json")
+        except Exception:
+            promo_payload = None
+
+        if duration <= 0:
+            # fallback: last lyric or 30s
+            duration = max(float(x["end_sec"]) for x in lyrics_lines) if lyrics_lines else 30.0
+
+        palette = _palette_for_mood(mood)
+        scenes = _build_scenes(
+            title=track.title or "Untitled",
+            artist=track.artist,
+            duration_sec=duration,
+            lyrics=lyrics_lines,
+            promo=promo_payload,
+        )
+
+        return MotionRenderInput(
+            track_id=track.id,
+            title=track.title,
+            artist=track.artist,
+            duration_sec=duration,
+            fps=fps,
+            resolution=resolution,
+            mood=mood,
+            palette=palette,
+            audio_asset_id=track.source_asset_id,
+            lyrics=lyrics_lines,
+            beats=beats,
+            sections=sections,
+            promo=promo_payload,
+            scenes=scenes,
+        )
+
+
+def _palette_for_mood(mood: str | None) -> list[str]:
+    m = (mood or "neutral").lower().strip()
+    palettes = {
+        "energetic": ["#5A1A6A", "#1A0824", "#F2D14E"],
+        "happy": ["#5A6A1A", "#1A220A", "#FFE38A"],
+        "aggressive": ["#7A1A20", "#22070A", "#FFB3A7"],
+        "dark": ["#1A1F2A", "#07090D", "#D0D6E0"],
+        "melancholic": ["#1F3558", "#0A1422", "#C7D7F2"],
+        "sad": ["#1F3558", "#0A1422", "#C7D7F2"],
+        "calm": ["#1F5A4A", "#0A1F1A", "#D7F2E8"],
+        "romantic": ["#6A1F45", "#220A18", "#FFD1E6"],
+        "dreamy": ["#3A3F7A", "#12142A", "#E0D9FF"],
+        "neutral": ["#2A3550", "#0B1018", "#E6EDF7"],
+    }
+    return palettes.get(m, palettes["neutral"])
+
+
+def _build_scenes(
+    *,
+    title: str,
+    artist: str | None,
+    duration_sec: float,
+    lyrics: list[dict[str, Any]],
+    promo: dict[str, Any] | None,
+) -> list[MotionScene]:
+    scenes: list[MotionScene] = []
+    # Title card
+    title_end = min(4.0, max(2.0, duration_sec * 0.15))
+    scenes.append(MotionScene(
+        id="scene-title",
+        template="title_card",
+        start_sec=0.0,
+        end_sec=round(title_end, 3),
+        text=title,
+        data={"artist": artist or "", "subtitle": (promo or {}).get("hook", "") if isinstance(promo, dict) else ""},
+    ))
+
+    # Lyric lines (parameterized; renderer decides styling)
+    for i, line in enumerate(lyrics[:120]):
+        start = float(line.get("start_sec", 0.0))
+        end = float(line.get("end_sec", start + 1.0))
+        if end <= start:
+            end = start + 0.2
+        if start >= duration_sec:
+            break
+        scenes.append(MotionScene(
+            id=f"scene-lyric-{i+1}",
+            template="lyric_line",
+            start_sec=round(start, 3),
+            end_sec=round(min(end, duration_sec), 3),
+            text=str(line.get("text") or ""),
+            data={"line_id": line.get("id")},
+        ))
+
+    # Outro
+    if duration_sec > 3.0:
+        outro_start = max(title_end, duration_sec - 2.5)
+        scenes.append(MotionScene(
+            id="scene-outro",
+            template="outro_card",
+            start_sec=round(outro_start, 3),
+            end_sec=round(duration_sec, 3),
+            text=title,
+            data={"artist": artist or ""},
+        ))
+
+    # Ensure no zero-length scenes
+    return [s for s in scenes if s.end_sec > s.start_sec]
