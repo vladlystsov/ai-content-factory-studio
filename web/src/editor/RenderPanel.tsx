@@ -98,6 +98,18 @@ export function RenderPanel({ queue, onOpenQa }: RenderPanelProps) {
             />
           </label>
         </div>
+        <label className="editor-lrc-field">
+          <span className="editor-lrc-label">Режим</span>
+          <select
+            className="editor-lrc-input"
+            value={queue.formOutputMode}
+            onChange={(event) => queue.setFormOutputMode(event.target.value as any)}
+          >
+            <option value="video_audio">Видео + аудио</option>
+            <option value="audio_only">Только аудио</option>
+            <option value="both">Видео и аудио отдельно</option>
+          </select>
+        </label>
         <label className="editor-lrc-check">
           <input
             type="checkbox"

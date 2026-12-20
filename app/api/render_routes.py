@@ -20,6 +20,7 @@ class RenderRequest(ACFModel):
     variants: int = Field(default=1, ge=1, le=5)
     seed: int | None = None
     qa_strict: bool | None = None
+    output_mode: str = Field(default="video_audio", pattern="^(video_audio|audio_only|both)$")
 
 
 @router.post("/tracks/{track_id}/render", status_code=status.HTTP_202_ACCEPTED)
@@ -36,6 +37,7 @@ def render_track(
         variants=request.variants,
         seed=request.seed,
         qa_strict=request.qa_strict,
+        output_mode=request.output_mode,
     )
     return {"job": job_dict(job), "job_id": job.id}
 
@@ -61,7 +63,17 @@ def get_render_file(
     auth: AuthDep,
     service: RenderServiceDep,
     variant: int = Query(default=1, ge=1, le=20),
+    kind: str = Query(default="video"),
 ) -> FileResponse:
+    if kind == "audio":
+        path = service.get_render_audio_path(
+            user=auth.user,
+            workspace=auth.workspace,
+            job_id=job_id,
+            variant=variant,
+        )
+        media = "audio/mp4" if path.suffix.lower() in {".m4a", ".mp4"} else "audio/mpeg"
+        return FileResponse(path, media_type=media, filename=path.name)
     path = service.get_render_file_path(
         user=auth.user,
         workspace=auth.workspace,

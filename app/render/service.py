@@ -51,6 +51,7 @@ class RenderVariantResult:
     ass_path: str
     manifest: RenderManifest
     qa: QaReport
+    audio_path: str | None = None
 
 
 @dataclass
@@ -127,6 +128,7 @@ class RenderService:
         variants: int = 1,
         seed: int | None = None,
         qa_strict: bool | None = None,
+        output_mode: str = "video_audio",
     ) -> Job:
         if self.runtime is None:
             raise RuntimeError("JobRuntime is not configured")
@@ -155,6 +157,7 @@ class RenderService:
                 "variants": variants,
                 "seed": seed,
                 "qa_strict": bool(self.settings.qa_strict if qa_strict is None else qa_strict),
+                "output_mode": output_mode if output_mode in {"video_audio", "audio_only", "both"} else "video_audio",
             },
         )
         self.runtime.submit(job.id, job.type)
@@ -378,6 +381,7 @@ class RenderService:
         seed: int | None,
         out_dir: Path,
         project_dir: Path,
+        output_mode: str = "video_audio",
     ) -> RenderVariantResult:
         prefix = self.variant_prefix(variant)
         project_dir = project_dir.resolve()
@@ -422,6 +426,51 @@ class RenderService:
             cmd.extend(["-i", str(src)])
             extra_audio_labels.append((at, f"{input_index}:a"))
             input_index += 1
+
+        if output_mode == "audio_only":
+            audio_filter = self._build_audio_filter(edl, extra_audio_labels=extra_audio_labels)
+            audio_tmp = out_dir / f"{prefix}.tmp.m4a"
+            audio_path = out_dir / f"{prefix}.m4a"
+            enc_cmd = list(cmd) + [
+                "-filter_complex", audio_filter,
+                "-map", "[aout]",
+                "-c:a", "aac", "-b:a", "192k",
+                "-t", f"{edl.duration_sec:.6f}",
+                str(audio_tmp),
+            ]
+            self._run_ffmpeg(enc_cmd, cwd=out_dir)
+            if not audio_tmp.is_file() or audio_tmp.stat().st_size == 0:
+                raise RenderValidationError("FFmpeg не создал аудио-файл")
+            os.replace(audio_tmp, audio_path)
+            probe = probe_media(audio_path, self.settings, kind="audio")
+            render_manifest = RenderManifest(
+                job_id=str(uuid.uuid4()),
+                variant=variant,
+                fps=edl.fps,
+                resolution=edl.resolution,
+                duration_frames=int(compiled["duration_frames"]),
+                duration_sec=float(compiled["duration_sec"]),
+                encoder="aac",
+                cuts_frames=[int(v) for v in compiled["cuts_frames"]],
+                cuts_sec=[float(v) for v in compiled["cuts_sec"]],
+                segments=[],
+                audio=RenderAudioRef(asset_id=edl.audio.asset_id, in_sec=edl.audio.in_sec, out_sec=edl.audio.out_sec),
+                subtitles=RenderSubtitlesRef(ass_sha256=None),
+                models={"renderer": "ffmpeg", "encoder": "aac", "mode": "audio_only"},
+            )
+            qa = QaReport(job_id=render_manifest.job_id, variant=variant, status="passed", checks=[], artifacts={"audio": True})
+            _atomic_write_text(manifest_path, _json_dumps(render_manifest.model_dump(mode="json", by_alias=True)))
+            _atomic_write_text(qa_path, _json_dumps(qa.model_dump(mode="json")))
+            return RenderVariantResult(
+                variant=variant,
+                video_path="",
+                manifest_path=manifest_path.relative_to(project_dir).as_posix(),
+                qa_path=qa_path.relative_to(project_dir).as_posix(),
+                ass_path=ass_path.relative_to(project_dir).as_posix(),
+                manifest=render_manifest,
+                qa=qa,
+                audio_path=audio_path.relative_to(project_dir).as_posix(),
+            )
         source_labels: dict[str, str] = {}
         for asset_id in video_ids:
             cmd.extend(["-i", str(video_sources[asset_id])])
@@ -558,6 +607,29 @@ class RenderService:
         except Exception:
             contact_sheet_path.unlink(missing_ok=True)
 
+        rel_audio: str | None = None
+        if output_mode == "both":
+            try:
+                audio_tmp = out_dir / f"{prefix}.tmp.m4a"
+                audio_path = out_dir / f"{prefix}.m4a"
+                # reuse first input as main audio; build simple audio-only command
+                a_cmd: list[str] = [str(ffmpeg), "-y", "-v", "error", "-i", str(audio_source)]
+                for _at, src in extra_audio_sources:
+                    a_cmd.extend(["-i", str(src)])
+                a_cmd.extend([
+                    "-filter_complex", audio_filter,
+                    "-map", "[aout]",
+                    "-c:a", "aac", "-b:a", "192k",
+                    "-t", f"{edl.duration_sec:.6f}",
+                    str(audio_tmp),
+                ])
+                self._run_ffmpeg(a_cmd, cwd=out_dir)
+                if audio_tmp.is_file() and audio_tmp.stat().st_size > 0:
+                    os.replace(audio_tmp, audio_path)
+                    rel_audio = audio_path.relative_to(project_dir).as_posix()
+            except Exception:
+                rel_audio = None
+
         _atomic_write_text(manifest_path, _json_dumps(render_manifest.model_dump(mode="json", by_alias=True)))
         _atomic_write_text(qa_path, _json_dumps(qa.model_dump(mode="json")))
 
@@ -573,6 +645,7 @@ class RenderService:
             ass_path=rel_ass,
             manifest=render_manifest,
             qa=qa,
+            audio_path=rel_audio,
         )
 
     def run_render(
@@ -586,6 +659,7 @@ class RenderService:
         variants: int = 1,
         seed: int | None = None,
         qa_strict: bool = False,
+        output_mode: str = "video_audio",
         progress: ProgressCallback | None = None,
     ) -> dict[str, Any]:
         ffmpeg = find_ffmpeg_tool("ffmpeg", self.settings.ffmpeg_path)
@@ -616,6 +690,7 @@ class RenderService:
                 seed=variant_seed,
                 out_dir=out_dir,
                 project_dir=project_dir,
+                output_mode=output_mode,
             )
             # Bind manifest/QA to actual render job id for traceability.
             result.manifest = result.manifest.model_copy(update={"job_id": job_id})
@@ -636,7 +711,8 @@ class RenderService:
                     path=item.manifest_path,
                     variant=item.variant,
                     qa_status=item.qa.status,
-                    video_path=item.video_path,
+                    video_path=item.video_path or None,
+                    audio_path=item.audio_path,
                 )
                 existing = [r for r in existing if not (r.job_id == job_id and r.variant == item.variant)]
                 existing.append(ref)
@@ -702,12 +778,14 @@ class RenderService:
         manifest = RenderManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
         qa = QaReport.model_validate_json(qa_path.read_text(encoding="utf-8"))
         video_path = project_dir / "renders" / job_id / f"{prefix}.mp4"
+        audio_path = project_dir / "renders" / job_id / f"{prefix}.m4a"
         return {
             "job_id": job_id,
             "variant": variant,
             "manifest": manifest.model_dump(mode="json", by_alias=True),
             "qa": qa.model_dump(mode="json"),
             "video_url": f"/api/renders/{job_id}/file?variant={variant}" if video_path.is_file() else None,
+            "audio_url": f"/api/renders/{job_id}/file?variant={variant}&kind=audio" if audio_path.is_file() else None,
         }
 
     def get_render_file_path(
@@ -723,6 +801,21 @@ class RenderService:
         path = project_dir / "renders" / job_id / f"{self.variant_prefix(variant)}.mp4"
         if not path.is_file():
             raise RenderNotFound(f"{job_id} variant {variant}")
+        return path
+
+    def get_render_audio_path(
+        self,
+        *,
+        user: User,
+        workspace: Workspace,
+        job_id: str,
+        variant: int = 1,
+    ) -> Path:
+        _job, project = self._resolve_render_job(workspace, job_id)
+        project_dir = self._project_dir(user, project)
+        path = project_dir / "renders" / job_id / f"{self.variant_prefix(variant)}.m4a"
+        if not path.is_file():
+            raise RenderNotFound(f"{job_id} variant {variant} audio")
         return path
 
     def get_contact_sheet_path(

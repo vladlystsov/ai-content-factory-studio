@@ -61,6 +61,7 @@ export function useRenderQueue({
   const [formVariants, setFormVariants] = useState(1);
   const [formSeed, setFormSeed] = useState("");
   const [formStrict, setFormStrict] = useState(false);
+  const [formOutputMode, setFormOutputMode] = useState<"video_audio" | "audio_only" | "both">("video_audio");
 
   const watchedRef = useRef(new Map<string, () => void>());
   const onManifestRef = useRef(onManifest);
@@ -221,6 +222,7 @@ export function useRenderQueue({
       variants: formVariants,
       seed,
       qa_strict: formStrict,
+      output_mode: formOutputMode,
     };
     startingRef.current = true;
     setStarting(true);
@@ -256,7 +258,7 @@ export function useRenderQueue({
       startingRef.current = false;
       setStarting(false);
     }
-  }, [dataSource, trackId, formVariants, formSeed, formStrict]);
+  }, [dataSource, trackId, formVariants, formSeed, formStrict, formOutputMode]);
 
   const cancel = useCallback(
     async (jobId: string) => {
@@ -303,6 +305,8 @@ export function useRenderQueue({
     setFormSeed,
     formStrict,
     setFormStrict,
+    formOutputMode,
+    setFormOutputMode,
     startRender,
     cancelJob: cancel,
   };
