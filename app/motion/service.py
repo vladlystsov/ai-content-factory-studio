@@ -155,18 +155,57 @@ def _build_scenes(
     duration_sec: float,
     lyrics: list[dict[str, Any]],
     promo: dict[str, Any] | None,
+    beats: list[float] | None = None,
+    sections: list[dict[str, Any]] | None = None,
 ) -> list[MotionScene]:
     scenes: list[MotionScene] = []
+    safe_beats = [float(b) for b in (beats or []) if isinstance(b, (int, float)) and 0.0 <= float(b) <= duration_sec]
+    safe_sections = sections or []
+
     # Title card
     title_end = min(4.0, max(2.0, duration_sec * 0.15))
+    hook = (promo or {}).get("hook", "") if isinstance(promo, dict) else ""
     scenes.append(MotionScene(
         id="scene-title",
         template="title_card",
         start_sec=0.0,
         end_sec=round(title_end, 3),
         text=title,
-        data={"artist": artist or "", "subtitle": (promo or {}).get("hook", "") if isinstance(promo, dict) else ""},
+        data={"artist": artist or "", "subtitle": hook},
     ))
+
+    # Lower third / hook
+    if hook and duration_sec > 6.0:
+        scenes.append(MotionScene(
+            id="scene-lower-third",
+            template="lower_third",
+            start_sec=round(min(title_end + 0.2, duration_sec - 1.0), 3),
+            end_sec=round(min(title_end + 3.2, duration_sec - 0.2), 3),
+            text=str(hook),
+            data={"artist": artist or "", "label": "HOOK"},
+        ))
+
+    # Progress bar (full duration)
+    if duration_sec > 0:
+        scenes.append(MotionScene(
+            id="scene-progress",
+            template="progress_bar",
+            start_sec=0.0,
+            end_sec=round(duration_sec, 3),
+            text=None,
+            data={"sections": safe_sections[:24]},
+        ))
+
+    # Beat pulse overlay (subtle, uses beats in data)
+    if safe_beats:
+        scenes.append(MotionScene(
+            id="scene-beat-pulse",
+            template="beat_pulse",
+            start_sec=0.0,
+            end_sec=round(duration_sec, 3),
+            text=None,
+            data={"beats": safe_beats[:400]},
+        ))
 
     # Lyric lines (parameterized; renderer decides styling)
     for i, line in enumerate(lyrics[:120]):
