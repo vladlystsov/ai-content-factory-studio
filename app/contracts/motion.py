@@ -25,7 +25,7 @@ class MotionScene(ACFModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _validate_range(self) -> "MotionScene":
+    def _validate_range(self) -> MotionScene:
         if self.end_sec <= self.start_sec:
             raise ValueError("end_sec must be greater than start_sec")
         return self
@@ -55,7 +55,7 @@ class MotionRenderInput(ACFModel):
     scenes: list[MotionScene] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _validate(self) -> "MotionRenderInput":
+    def _validate(self) -> MotionRenderInput:
         w, h = self.resolution
         if w < 2 or h < 2:
             raise ValueError("resolution must be >= 2x2")

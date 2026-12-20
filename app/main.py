@@ -17,9 +17,9 @@ from app.api.footage_routes import router as footage_router
 from app.api.job_routes import router as job_router
 from app.api.library_routes import router as library_router
 from app.api.lyrics_routes import router as lyrics_router
+from app.api.motion_routes import router as motion_router
 from app.api.project_routes import router as project_router
 from app.api.promo_routes import router as promo_router
-from app.api.motion_routes import router as motion_router
 from app.api.render_routes import router as render_router
 from app.api.routes import router
 from app.api.settings_routes import router as settings_router
