@@ -658,3 +658,16 @@ export async function resolveFont(family: string): Promise<{ family: string; var
   const params = new URLSearchParams({ family });
   return jsonRequest(`/api/library/fonts/resolve?${params.toString()}`);
 }
+
+
+export function buildMotionInput(trackId: string): Promise<{ motion_input: any; path: string }> {
+  return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/motion/build`, { method: "POST" });
+}
+
+export function startMotionOverlayRender(trackId: string, format: "webm" | "mp4" = "webm"): Promise<{ job_id: string; job: any }> {
+  return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/motion/render-overlay`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ format }),
+  });
+}
