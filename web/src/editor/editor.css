@@ -2158,3 +2158,44 @@
 }
 .editor-playhead { background: #ff5a5a; }
 .editor-playhead::before { background: #ff5a5a; border-color: #ff5a5a; }
+
+
+/* === Concat-like structure pass (final overrides) === */
+.editor-main {
+  display: grid !important;
+  grid-template-columns: 300px minmax(420px, 1fr) 340px !important;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px !important;
+  padding: 8px !important;
+  min-height: 0;
+  overflow: hidden;
+}
+.editor-main.editor-main-vertical {
+  grid-template-columns: 280px minmax(320px, 1fr) 320px !important;
+}
+.editor-left, .editor-center, .editor-right { min-height: 0; overflow: auto; }
+.editor-center { overflow: hidden; display: flex; flex-direction: column; }
+.editor-preview-wrap { flex: 1 1 auto; min-height: 220px; }
+.editor-transport { flex: 0 0 auto; margin-top: 8px; }
+.editor-timeline-capcut { flex: 0 0 38vh; min-height: 240px; max-height: 48vh; }
+.editor-topbar-left { display:flex; align-items:center; gap:10px; min-width:0; }
+.editor-topbar-right { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.editor-title { display:flex; flex-direction:column; min-width:0; }
+.editor-title-name { font-size:13px; font-weight:700; color:#f0f2f4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.editor-title-sub { font-size:11px; color:#8d949d; }
+@media (max-width: 1200px) {
+  .editor-main, .editor-main.editor-main-vertical, .editor-main.editor-main-horizontal {
+    grid-template-columns: 280px minmax(0,1fr) !important;
+    grid-template-rows: minmax(0,1fr) auto;
+  }
+  .editor-right { grid-column: 1 / -1; max-height: 28vh; }
+}
+@media (max-width: 900px) {
+  .editor-main, .editor-main.editor-main-vertical, .editor-main.editor-main-horizontal {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto;
+    overflow: auto;
+  }
+  .editor-left, .editor-center, .editor-right { max-height: none; overflow: visible; }
+  .editor-timeline-capcut { min-height: 220px; flex-basis: 220px; }
+}
