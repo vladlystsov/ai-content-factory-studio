@@ -17,6 +17,7 @@ from app.api.footage_routes import router as footage_router
 from app.api.job_routes import router as job_router
 from app.api.library_routes import router as library_router
 from app.api.lyrics_routes import router as lyrics_router
+from app.api.motion_routes import router as motion_router
 from app.api.project_routes import router as project_router
 from app.api.promo_routes import router as promo_router
 from app.api.render_routes import router as render_router
@@ -168,6 +169,7 @@ def create_app(
     app.include_router(style_router)
     app.include_router(render_router)
     app.include_router(promo_router)
+    app.include_router(motion_router)
     app.include_router(library_router)
     app.include_router(job_router)
     app.dependency_overrides[get_settings] = lambda: app_settings
