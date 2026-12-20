@@ -112,7 +112,7 @@ class MotionService:
             resolution=resolution,
             mood=mood,
             palette=palette,
-            audio_asset_id=track.source_asset_id,
+            audio_asset_id=track.asset_id,
             lyrics=lyrics_lines,
             beats=beats,
             sections=sections,
