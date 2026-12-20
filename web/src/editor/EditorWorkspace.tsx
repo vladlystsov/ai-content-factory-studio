@@ -248,6 +248,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const extraAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const playheadRef = useRef(0);
+  const lastPlayheadUiRef = useRef(0);
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r" } | null>(null);
@@ -556,20 +558,28 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     // fallback timer for gaps / audio-only playback
     if (previewVideoUrl && currentSegment) return;
     playTimer.current = window.setInterval(() => {
-      setPlayhead((cur) => {
-        const next = cur + 0.05;
-        if (next >= duration) { setPlaying(false); return duration; }
-        return next;
-      });
-    }, 50);
+      const cur = playheadRef.current;
+      const next = cur + 0.1;
+      if (next >= duration) { setPlaying(false); commitPlayhead(duration, true); return; }
+      commitPlayhead(next);
+    }, 100);
     return () => { if (playTimer.current) window.clearInterval(playTimer.current); playTimer.current = null; };
   }, [playing, previewVideoUrl, currentSegment?.timeline_start, currentSegment?.asset_id, duration]);
+
+  const commitPlayhead = (next: number, force = false) => {
+    const clamped = clamp(next, 0, Math.max(duration, timelineDuration));
+    playheadRef.current = clamped;
+    if (force || Math.abs(clamped - lastPlayheadUiRef.current) >= 0.12 || clamped === 0 || clamped >= duration) {
+      lastPlayheadUiRef.current = clamped;
+      setPlayhead(clamped);
+    }
+  };
 
   const onVideoTime = () => {
     const v = videoRef.current;
     if (!v) return;
     if (previewMode === "render" && renderedVideoUrl) {
-      setPlayhead(clamp(v.currentTime || 0, 0, duration));
+      commitPlayhead(v.currentTime || 0);
       return;
     }
     if (!currentSegment) return;
@@ -577,30 +587,30 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const abs = currentSegment.timeline_start + Math.max(0, local);
     if (abs >= currentSegment.timeline_end - 0.05) {
       const nextSeg = segments.find((s) => s.timeline_start >= currentSegment.timeline_end - 0.02);
-      if (nextSeg) { setPlayhead(nextSeg.timeline_start + 0.01); return; }
+      if (nextSeg) { commitPlayhead(nextSeg.timeline_start + 0.01, true); return; }
       setPlaying(false);
-      setPlayhead(duration);
+      commitPlayhead(duration, true);
       return;
     }
-    setPlayhead(clamp(abs, 0, duration));
+    commitPlayhead(abs);
   };
 
   const onVideoEnded = () => {
     if (previewMode === "render" && renderedVideoUrl) {
       setPlaying(false);
-      setPlayhead(duration);
+      commitPlayhead(duration, true);
       return;
     }
-    const nextSeg = segments.find((s) => s.timeline_start >= (currentSegment?.timeline_end ?? playhead) - 0.02);
-    if (nextSeg) { setPlayhead(nextSeg.timeline_start + 0.01); return; }
+    const nextSeg = segments.find((s) => s.timeline_start >= (currentSegment?.timeline_end ?? playheadRef.current) - 0.02);
+    if (nextSeg) { commitPlayhead(nextSeg.timeline_start + 0.01, true); return; }
     setPlaying(false);
-    setPlayhead(duration);
+    commitPlayhead(duration, true);
   };
 
   const seekTo = (sec: number) => {
     const maxT = Math.max(duration, timelineDuration);
     const next = clamp(sec, 0, maxT);
-    setPlayhead(next);
+    commitPlayhead(next, true);
     const v = videoRef.current;
     if (!v) return;
     if (previewMode === "render" && renderedVideoUrl) {

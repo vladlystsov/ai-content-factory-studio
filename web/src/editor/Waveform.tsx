@@ -109,13 +109,12 @@ export function Waveform({ src, height = 48, volume = 1, fadeInSec = 0, fadeOutS
     ctx.stroke();
 
     const bars = peaks ?? [];
-    const mid = h / 2;
     for (let x = 0; x < w; x++) {
       const p = bars.length ? bars[Math.min(bars.length - 1, Math.floor((x / w) * bars.length))] : 0.05;
       const g = gainAt(x);
-      const amp = Math.max(1, p * (h * 0.42) * Math.min(1.2, g));
+      const amp = Math.max(1, p * (h - 4) * Math.min(1.2, Math.max(0.2, g)));
       ctx.fillStyle = "rgba(120, 220, 180, 0.85)";
-      ctx.fillRect(x, mid - amp, 1, amp * 2);
+      ctx.fillRect(x, h - 2 - amp, 1, amp);
     }
 
     if (!peaks && !err) {
