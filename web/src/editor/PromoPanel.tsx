@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { EditorDataSource } from "./adapter/editorDataSource";
 import { errorText, type PromoMeta, type PromoPlan } from "./editorApi";
+import { planFootage } from "../api";
 
 export type PromoPanelProps = {
   trackId: string | null;
@@ -60,7 +61,7 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
     setNotice(null);
   }, [trackId]);
 
-  async function handleGenerate(): Promise<void> {
+  async function handleGenerate(withMoodBg = false): Promise<void> {
     if (!trackId || generating) return;
     setGenerating(true);
     setError(null);
@@ -69,7 +70,16 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
       const bundle = await dataSource.generatePromo(trackId, platform);
       setPromo(bundle.promo);
       setPromoMeta(bundle.meta ?? null);
-      setNotice("Промо-план сгенерирован и сохранён в трек.");
+      let extra = "";
+      if (withMoodBg) {
+        try {
+          await planFootage(trackId, { variant: 1, duration_limit_sec: 20, background_mode: "mood", start_mode: "start", allow_fallback_background: true });
+          extra = " Mood-фон (цвет по настроению) запланирован.";
+        } catch {
+          extra = " Mood-фон не удалось запланировать.";
+        }
+      }
+      setNotice("Промо-план сгенерирован и сохранён в трек." + extra);
       onChanged?.();
     } catch (err) {
       setError(errorText(err));
@@ -150,13 +160,22 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
               type="button"
               className="editor-chip-btn editor-chip-primary"
               disabled={generating}
-              onClick={() => void handleGenerate()}
+              onClick={() => void handleGenerate(false)}
             >
               {generating
                 ? "Генерируем…"
                 : promo
                   ? "Перегенерировать"
                   : "Сгенерировать"}
+            </button>
+            <button
+              type="button"
+              className="editor-chip-btn"
+              disabled={generating}
+              onClick={() => void handleGenerate(true)}
+              title="Сгенерировать промо и подобрать mood-фон (цвет по настроению трека)"
+            >
+              Промо + mood-фон
             </button>
           </div>
 
