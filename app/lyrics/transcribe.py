@@ -459,9 +459,16 @@ class NBestWhisperTranscriber(FasterWhisperTranscriber):
                 if a and b:
                     sa = self._score_segments([a], language=inp.language or "ru")
                     sb = self._score_segments([b], language=inp.language or "ru")
-                    merged.append(a if sa >= sb else b)
+                    chosen = dict(a if sa >= sb else b)
+                    # keep timeline monotonic based on best candidate slot
+                    base_start = float(a.get("start", 0.0) or 0.0)
+                    base_end = float(a.get("end", base_start) or base_start)
+                    chosen["start"] = base_start
+                    chosen["end"] = max(base_start, base_end)
+                    merged.append(chosen)
                 else:
-                    merged.append(a or b)  # type: ignore[arg-type]
+                    merged.append(dict(a or b))  # type: ignore[arg-type]
+            merged.sort(key=lambda x: float(x.get("start", 0.0) or 0.0))
             best = merged
 
         lines = self._segments_to_lines(best)
