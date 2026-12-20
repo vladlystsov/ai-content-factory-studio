@@ -30,6 +30,7 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "tracks.footage.plan", "description": "Start footage planning job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "mood": {"type": "string"}, "provider": {"type": "string"}, "max_segments": {"type": "integer"}, "segment_duration_sec": {"type": "number"}, "prefer_landscape": {"type": "boolean"}, "relevance_mode": {"type": "string"}, "allow_fallback_background": {"type": "boolean"}}, "required": ["track_id"]}},
     {"name": "tracks.render.start", "description": "Start full render job", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "quality": {"type": "string"}, "output_mode": {"type": "string", "enum": ["video_audio", "audio_only", "video_and_audio"]}}, "required": ["track_id"]}},
     {"name": "tracks.render.export_drive", "description": "Export render result to connected Google Drive", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}, "variant": {"type": "integer"}, "qa_strict": {"type": "boolean"}}, "required": ["job_id"]}},
+    {"name": "tracks.pipeline.quick_create", "description": "One-command pipeline: lyrics (optional) -> footage plan -> render -> optional Drive export", "inputSchema": {"type": "object", "properties": {"track_id": {"type": "string"}, "transcribe": {"type": "boolean"}, "transcribe_provider": {"type": "string"}, "lyrics_text": {"type": "string"}, "background_mode": {"type": "string", "enum": ["auto", "mood", "footage"]}, "allow_fallback_background": {"type": "boolean"}, "duration_limit_sec": {"type": "number"}, "quality": {"type": "string"}, "output_mode": {"type": "string", "enum": ["video_audio", "audio_only", "video_and_audio"]}, "export_drive": {"type": "boolean"}, "qa_strict": {"type": "boolean"}}, "required": ["track_id"]}},
     {"name": "jobs.get", "description": "Get job status/result", "inputSchema": {"type": "object", "properties": {"job_id": {"type": "string"}}, "required": ["job_id"]}},
 ]
 
@@ -141,6 +142,36 @@ def mcp_rpc(
                     qa_strict=bool(arguments.get("qa_strict", False)),
                 )
                 return ok({"content": [{"type": "json", "json": result}]})
+
+            if name == "tracks.pipeline.quick_create":
+                track, project = tracks.get_track(auth.workspace, str(arguments["track_id"]))
+                session = database.session_factory()
+                try:
+                    job = create_job(
+                        session,
+                        job_type="quick_pipeline",
+                        project_id=project.id,
+                        payload={
+                            "track_id": track.id,
+                            "transcribe": bool(arguments.get("transcribe", True)),
+                            "transcribe_provider": arguments.get("transcribe_provider"),
+                            "lyrics_text": arguments.get("lyrics_text"),
+                            "background_mode": arguments.get("background_mode", "mood"),
+                            "allow_fallback_background": bool(arguments.get("allow_fallback_background", True)),
+                            "duration_limit_sec": arguments.get("duration_limit_sec"),
+                            "start_sec": arguments.get("start_sec"),
+                            "start_mode": arguments.get("start_mode", "start"),
+                            "quality": arguments.get("quality", "preview"),
+                            "output_mode": arguments.get("output_mode", "video_audio"),
+                            "render": bool(arguments.get("render", True)),
+                            "export_drive": bool(arguments.get("export_drive", False)),
+                            "qa_strict": bool(arguments.get("qa_strict", False)),
+                        },
+                    )
+                finally:
+                    session.close()
+                runtime.submit(job.id, "quick_pipeline")
+                return ok({"content": [{"type": "json", "json": {"job": job_dict(job), "job_id": job.id}}]})
 
             if name == "jobs.get":
                 session = database.session_factory()

@@ -40,6 +40,7 @@ from app.jobs.runtime import JobRuntime
 from app.lyrics.handler import make_transcribe_lyrics_handler
 from app.motion.handler import make_render_motion_overlay_handler
 from app.paths import bundle_root
+from app.pipeline.handler import make_quick_pipeline_handler
 from app.render.handler import make_render_video_handler
 from app.security.crypto import TokenCipher, load_or_create_key
 from app.services.logs import setup_logging
@@ -109,6 +110,11 @@ def create_app(
                 drive_factory=resolved_drive_factory,
             ),
             "render_motion_overlay": make_render_motion_overlay_handler(
+                cipher=cipher,
+                oauth=oauth_client,
+                drive_factory=resolved_drive_factory,
+            ),
+            "quick_pipeline": make_quick_pipeline_handler(
                 cipher=cipher,
                 oauth=oauth_client,
                 drive_factory=resolved_drive_factory,
