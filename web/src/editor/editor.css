@@ -2511,3 +2511,37 @@
 }
 .editor-history-btn:hover:not(:disabled) { background: #2a2d33; color: #fff; }
 .editor-history-btn:disabled { opacity: .32; cursor: default; }
+/* Concat-like pass 7: icon tiles for media sections + timeline tabs */
+.editor-media-cats {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px;
+  padding: 4px 4px 2px; background: #1b1d21; border: 1px solid #2a2d31; border-radius: 8px;
+  overflow: visible;
+}
+.editor-cat-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-width: 0; padding: 7px 2px 6px; border-radius: 6px; font-size: 10px; line-height: 1.1;
+  border: 1px solid transparent; background: transparent; color: #8f96a0;
+}
+.editor-cat-btn:hover { background: #24272c; color: #eef1f4; }
+.editor-cat-btn.is-active { background: #2f6feb; border-color: #2f6feb; color: #fff; }
+.editor-cat-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; }
+.editor-cat-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+
+.editor-timeline-tabs {
+  display: flex; align-items: center; gap: 4px; padding: 4px 4px 0;
+  background: #16181b; border-bottom: 1px solid #24272b;
+}
+.editor-timeline-tabs .editor-timeline-tab {
+  gap: 6px; padding: 6px 12px; border-radius: 6px 6px 0 0; margin-bottom: -1px;
+  background: transparent; border-color: transparent; color: #9ba2ab;
+}
+.editor-timeline-tabs .editor-timeline-tab.is-active {
+  background: #23262b; border-color: #34383e; border-bottom-color: #23262b; color: #eef0f2;
+}
+.editor-timeline-add {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9ba2ab;
+  font-size: 17px; line-height: 1; cursor: pointer;
+}
+.editor-timeline-add:hover { background: #24272c; color: #fff; }.editor-cat-btn { padding: 7px 1px 6px; font-size: 9px; letter-spacing: -0.01em; gap: 3px; }
+.editor-cat-label { overflow: visible; text-overflow: clip; }
