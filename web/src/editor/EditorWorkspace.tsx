@@ -1258,6 +1258,30 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   }, [selectedItem, bundle, trackId]);
 
   const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
+  const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
+  const activeSubtitleItemId = activeSubtitleIndex >= 0 ? `s-${activeSubtitleIndex}` : null;
+  const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
+  const subtitleScalePct = Math.round((style.font_size / Math.max(1, DEFAULT_STYLE.font_size)) * 100);
+
+  const beginRulerScrub = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const el = event.currentTarget;
+    const seekAt = (clientX: number) => {
+      const rect = el.getBoundingClientRect();
+      const t = ((clientX - rect.left) / Math.max(1, rect.width)) * timelineDuration;
+      seekTo(clamp(t, 0, timelineDuration));
+    };
+    seekAt(event.clientX);
+    const onMove = (ev: PointerEvent) => seekAt(ev.clientX);
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
 
   return (
     <div className="editor-shell" aria-label="Редактор">
@@ -1334,12 +1358,34 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
                   bottom: `${Math.max(8, style.safe_bottom * 100)}%`,
-                  fontFamily: style.font_family,
-                  fontSize: `clamp(14px, ${Math.max(14, style.font_size / 3)}px, 34px)`,
-                  color: style.color,
-                  textShadow: `0 0 ${style.outline_width}px ${style.outline_color}, 0 1px 2px rgba(0,0,0,.8)`,
                 }}>
-                  {activeSubtitle.text}
+                  <span
+                    className={"editor-sub-box" + (subtitleSelected ? " is-selected" : "")}
+                    style={{
+                      fontFamily: style.font_family,
+                      fontSize: `clamp(14px, ${Math.max(14, style.font_size / 3)}px, 34px)`,
+                      color: style.color,
+                      textShadow: `0 0 ${style.outline_width}px ${style.outline_color}, 0 1px 2px rgba(0,0,0,.8)`,
+                    }}
+                    title="Нажмите, чтобы выбрать субтитр"
+                    onClick={() => {
+                      if (!activeSubtitleItemId) return;
+                      setSelectedItemId(activeSubtitleItemId);
+                      setTab("Свойства");
+                    }}
+                  >
+                    {activeSubtitle.text}
+                    {subtitleSelected && (
+                      <>
+                        <span className="editor-sub-handle editor-sub-handle-tl" aria-hidden="true" />
+                        <span className="editor-sub-handle editor-sub-handle-tr" aria-hidden="true" />
+                        <span className="editor-sub-handle editor-sub-handle-bl" aria-hidden="true" />
+                        <span className="editor-sub-handle editor-sub-handle-br" aria-hidden="true" />
+                        <span className="editor-sub-rotate" aria-hidden="true" />
+                        <span className="editor-sub-badge">{subtitleScalePct}% · 0°</span>
+                      </>
+                    )}
+                  </span>
                 </div>
               )}
             </div>
@@ -1613,11 +1659,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
           </div>
         </div>
         <div className="editor-timeline-scroll">
-          <div className="editor-ruler" style={{ marginLeft: 120, width: Math.max(600, timelineDuration * zoom), position: 'relative', cursor: 'pointer' }} onClick={(e) => { const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect(); const t = ((e.clientX - rect.left) / Math.max(1, rect.width)) * timelineDuration; seekTo(t); setPlaying(true); }}>
+          <div className="editor-ruler" style={{ marginLeft: 120, width: Math.max(600, timelineDuration * zoom), position: 'relative', cursor: 'pointer' }} onPointerDown={beginRulerScrub}>
             {Array.from({ length: Math.max(1, Math.floor(timelineDuration / 2)) + 1 }, (_, i) => {
               const sec = i * 2;
               return <span key={i} style={{ left: sec * zoom, position: "absolute" }}>{fmtTime(sec)}</span>;
             })}
+            <div className="editor-ruler-playhead" style={{ left: playhead * zoom }} aria-hidden="true" />
           </div>
           <div className="editor-tracks" style={{ width: Math.max(600, timelineDuration * zoom + 120) }}>
             {tracks.map((tr) => {
@@ -1704,7 +1751,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       return (
                         <div
                           key={it.id}
-                          className={`editor-clip editor-clip-${it.kind}${selected ? " is-selected" : ""}`}
+                          className={`editor-clip editor-clip-${it.kind}${it.kind === "video" && vti > 0 ? " editor-clip-overlay" : ""}${selected ? " is-selected" : ""}`}
                           style={{ left, width: w }}
                           title={it.label}
                           draggable
@@ -1719,6 +1766,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                         >
                           <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
+                          {it.kind === "video" && vti > 0 && <span className="editor-clip-fx" title="Overlay / эффект-дорожка">fx</span>}
                           {it.kind === "video" && seg && <VideoFilmstrip src={src} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
                           {it.kind === "video" && !seg && <span className="editor-clip-filmstrip" aria-hidden="true" />}
                           {it.kind === "video" && src && (
