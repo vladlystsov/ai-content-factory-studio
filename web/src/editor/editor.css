@@ -2005,6 +2005,17 @@
 .editor-lib-title { font-size:11px; color:#e7e7ea; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .editor-lib-sub { font-size:10px; color:#9aa0a6; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
+/* asset library (manifest + lazy sha256 cache) */
+.editor-asset-lib-list { display:flex; flex-direction:column; gap:6px; max-height:300px; overflow:auto; }
+.editor-asset-lib-card { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 8px; border:1px solid rgba(255,255,255,0.08); border-radius:8px; background:#1d1f24; }
+.editor-asset-lib-body { min-width:0; flex:1; }
+.editor-asset-lib-name { font-size:12px; color:#e7e7ea; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.editor-asset-lib-meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:3px; font-size:10px; color:#9aa0a6; }
+.editor-asset-lib-meta > span { white-space:nowrap; }
+.editor-asset-lib-desc { margin-top:3px; font-size:10px; color:#8f949c; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.editor-asset-lib-actions { display:flex; align-items:center; gap:5px; flex-shrink:0; }
+.editor-badge-cached { color:#9be7b0; border-color:rgba(155,231,176,0.35); background:rgba(155,231,176,0.08); }
+
 .editor-clip-filmstrip-real { display:flex; gap:0; }
 .editor-clip-filmstrip-real img { flex:1 1 0; min-width:0; height:100%; object-fit:cover; opacity:.72; border-right:1px solid rgba(0,0,0,.35); }
 .editor-clip-label { pointer-events:none; }

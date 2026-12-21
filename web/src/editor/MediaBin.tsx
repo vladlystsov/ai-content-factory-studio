@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createTrack, listAssets, type AssetItem, type ProjectManifest } from "../api";
+import { AssetLibraryPanel } from "./AssetLibraryPanel";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
+import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type AssetLibraryCategory, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
+
+const AUDIO_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["sounds", "music", "effects"];
+const EFFECTS_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["effects"];
+const FONTS_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["fonts"];
 
 export type MediaBinProps = {
   projectId: string;
@@ -192,6 +197,12 @@ export function MediaBin({
     }
   }
 
+  function handleLibraryImported(nextManifest: ProjectManifest | null): void {
+    if (nextManifest) onManifest(nextManifest);
+    onRefresh();
+    onChanged?.();
+  }
+
   async function handleUseAsTrack(asset: AssetItem): Promise<void> {
     setActionError(null); setNotice(null);
     try {
@@ -309,6 +320,13 @@ export function MediaBin({
               ))}
             </div>
           )}
+
+          <AssetLibraryPanel
+            projectId={projectId}
+            categories={AUDIO_LIBRARY_CATEGORIES}
+            title="Библиотека ассетов: звуки и эффекты"
+            onImported={handleLibraryImported}
+          />
 
           <div className="editor-import-box" style={{marginTop:10}}>
             <div className="editor-section-title">Импорт аудио по URL</div>
@@ -443,6 +461,12 @@ export function MediaBin({
       {category === "effects" && (
         <div className="editor-section">
           <div className="editor-section-title">Эффекты</div>
+          <AssetLibraryPanel
+            projectId={projectId}
+            categories={EFFECTS_LIBRARY_CATEGORIES}
+            title="Библиотека ассетов: эффекты"
+            onImported={handleLibraryImported}
+          />
           <div className="editor-placeholder-card editor-placeholder-muted">Каталог эффектов/переходов (скелет). Сюда можно подключать внешние библиотеки.</div>
         </div>
       )}
@@ -462,6 +486,13 @@ export function MediaBin({
               ))}
             </div>
           )}
+
+          <AssetLibraryPanel
+            projectId={projectId}
+            categories={FONTS_LIBRARY_CATEGORIES}
+            title="Библиотека ассетов: шрифты"
+            onImported={handleLibraryImported}
+          />
 
           <div className="editor-import-box" style={{marginTop:12}}>
             <div className="editor-section-title">Каталог Google Fonts (превью + импорт)</div>

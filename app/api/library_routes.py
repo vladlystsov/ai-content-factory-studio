@@ -1,14 +1,45 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import re
-from typing import Any
-from urllib.parse import quote_plus
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import quote, quote_plus
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse
+
+from app.api.deps import AuthDep, LibraryServiceDep
+from app.assets.library import LibraryError
 
 router = APIRouter(prefix="/api/library", tags=["library"])
+
+MEDIA_TYPES = {
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
+
+
+def _media_type_for(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in MEDIA_TYPES:
+        return MEDIA_TYPES[suffix]
+    guessed, _encoding = mimetypes.guess_type(path.name)
+    return guessed or "application/octet-stream"
 
 
 def _fetch_json(url: str) -> dict[str, Any]:
@@ -120,3 +151,57 @@ def font_resolve(family: str = Query(min_length=1, max_length=80)) -> dict[str, 
         seen.add(v["url"])
         uniq.append(v)
     return {"family": fam, "variants": uniq, "preview_css_url": css_url}
+
+
+# Concat-inspired asset library: catalog comes from a signed-by-hash manifest,
+# files are never embedded in the repo and are downloaded lazily into
+# `<workspace>/cache/assets/<sha256>/` only after sha256 verification.
+@router.get("/assets/catalog")
+def asset_library_catalog(
+    _auth: AuthDep,
+    service: LibraryServiceDep,
+    refresh: Annotated[bool, Query()] = False,
+) -> dict[str, Any]:
+    return service.catalog(refresh=refresh)
+
+
+@router.post("/assets/{asset_id}/download")
+def asset_library_download(
+    asset_id: str,
+    _auth: AuthDep,
+    service: LibraryServiceDep,
+) -> dict[str, Any]:
+    entry = service.find(asset_id)
+    path, downloaded = service.ensure_downloaded(entry)
+    data = entry.public_dict()
+    data["cached"] = True
+    size = path.stat().st_size if path.is_file() else 0
+    return {
+        "asset": data,
+        "downloaded": downloaded,
+        "bytes": size,
+        "file_url": f"/api/library/assets/{quote(entry.id, safe='')}/file",
+    }
+
+
+@router.get("/assets/{asset_id}/file")
+def asset_library_file(
+    asset_id: str,
+    _auth: AuthDep,
+    service: LibraryServiceDep,
+) -> FileResponse:
+    entry = service.find(asset_id)
+    path = service.cache_file(entry)
+    if not service.is_cached(entry):
+        raise LibraryError(
+            "library_asset_not_cached",
+            f"Ассет «{entry.id}» ещё не скачан в локальный кэш",
+        )
+    return FileResponse(
+        path,
+        media_type=_media_type_for(path),
+        headers={
+            "Content-Disposition": f'inline; filename="{path.name}"',
+            "Cache-Control": "private, max-age=86400",
+        },
+    )
