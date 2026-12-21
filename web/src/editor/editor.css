@@ -2503,3 +2503,11 @@
   color: #efeaff; font-size: 11px; font-weight: 700; line-height: 1.4; pointer-events: none;
 }.editor-footage-grid .editor-footage-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
 .editor-footage-grid .editor-footage-tag { display: none; }
+/* Concat-like pass 6: undo/redo history buttons */
+.editor-history-btns { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; background: #1d1f23; border: 1px solid rgba(255,255,255,0.07); }
+.editor-history-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px;
+  padding: 0; border: 0; border-radius: 5px; background: transparent; color: #c7cbd1; cursor: pointer;
+}
+.editor-history-btn:hover:not(:disabled) { background: #2a2d33; color: #fff; }
+.editor-history-btn:disabled { opacity: .32; cursor: default; }

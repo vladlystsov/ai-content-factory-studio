@@ -249,7 +249,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [footage, setFootage] = useState<FootageItem[]>([]);
   const [footageLoading, setFootageLoading] = useState(false);
   const [footageError, setFootageError] = useState<string | null>(null);
-  const [bundle, setBundle] = useState<EdlBundle | null>(null);
+  const [bundle, setBundleState] = useState<EdlBundle | null>(null);
   const bundleRef = useRef<EdlBundle | null>(null);
   useEffect(() => { bundleRef.current = bundle; }, [bundle]);
   const [edlLoading, setEdlLoading] = useState(false);
@@ -289,6 +289,52 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const volDragRef = useRef<{ itemId: string; startY: number; origDb: number } | null>(null);
   const dragTrackRef = useRef<string | null>(null);
 
+  // Undo/Redo history for EDL edits (video/audio timeline operations)
+  const [, setHistoryVersion] = useState(0);
+  const undoStackRef = useRef<EdlBundle[]>([]);
+  const redoStackRef = useRef<EdlBundle[]>([]);
+  const loadedTrackRef = useRef<string | null>(null);
+  const dragSnapshotRef = useRef<EdlBundle | null>(null);
+  const volSnapshotRef = useRef<EdlBundle | null>(null);
+  const bumpHistory = useCallback(() => setHistoryVersion((v) => v + 1), []);
+  const pushUndoSnapshot = useCallback((snapshot: EdlBundle | null) => {
+    if (!snapshot) return;
+    const stack = undoStackRef.current;
+    stack.push(snapshot);
+    if (stack.length > 60) stack.shift();
+    redoStackRef.current = [];
+    bumpHistory();
+  }, [bumpHistory]);
+  const setBundle = useCallback((value: EdlBundle | null | ((prev: EdlBundle | null) => EdlBundle | null), opts?: { history?: boolean }) => {
+    const prev = bundleRef.current;
+    const next = typeof value === "function" ? value(prev) : value;
+    if (next === prev) return;
+    const transient = dragItemRef.current != null || volDragRef.current != null;
+    if (opts?.history !== false && !transient && prev && next) pushUndoSnapshot(prev);
+    bundleRef.current = next;
+    setBundleState(next);
+  }, [pushUndoSnapshot]);
+  const applyHistory = useCallback((direction: "undo" | "redo") => {
+    const from = direction === "undo" ? undoStackRef.current : redoStackRef.current;
+    const to = direction === "undo" ? redoStackRef.current : undoStackRef.current;
+    const prev = bundleRef.current;
+    const target = from.pop();
+    if (!target) return;
+    if (prev) to.push(prev);
+    bundleRef.current = target;
+    setBundleState(target);
+    setHistoryVersion((v) => v + 1);
+    if (trackId) {
+      void ds.saveEdl(trackId, expandEdlToFit(target.edl))
+        .then(() => { setDropNotice(direction === "undo" ? "Действие отменено." : "Действие повторено."); onChanged?.(); })
+        .catch((err: unknown) => setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"));
+    }
+  }, [trackId, ds, onChanged]);
+  const undo = useCallback(() => applyHistory("undo"), [applyHistory]);
+  const redo = useCallback(() => applyHistory("redo"), [applyHistory]);
+  const canUndo = undoStackRef.current.length > 0;
+  const canRedo = redoStackRef.current.length > 0;
+
   const renderQueue = useRenderQueue({ projectId, dataSource: ds, trackId, onManifest, onChanged });
   const refresh = useCallback(() => setRefreshKey((v) => v + 1), []);
 
@@ -318,20 +364,28 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   }, [projectId, ds, refreshKey]);
 
   useEffect(() => {
-    if (!trackId) { setBundle(null); setPreview(null); return; }
+    if (!trackId) { bundleRef.current = null; setBundleState(null); setPreview(null); return; }
     let cancelled = false;
+    if (loadedTrackRef.current !== trackId) {
+      loadedTrackRef.current = trackId;
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setHistoryVersion((v) => v + 1);
+      setSelectedItemId(null);
+    }
     setEdlLoading(true);
     setEdlError(null);
     void ds.getEdl(trackId)
       .then(async (result) => {
         if (cancelled) return;
-        setBundle(result as EdlBundle);
+        bundleRef.current = result as EdlBundle;
+        setBundleState(result as EdlBundle);
         try { const pd = await ds.getPreviewData(trackId); if (!cancelled) setPreview(pd); }
         catch { if (!cancelled) setPreview(null); }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.code === "edl_not_found") { setBundle(null); setPreview(null); setEdlError(null); }
+        if (err instanceof ApiError && err.code === "edl_not_found") { bundleRef.current = null; setBundleState(null); setPreview(null); setEdlError(null); }
         else setEdlError(errorText(err));
       })
       .finally(() => { if (!cancelled) setEdlLoading(false); });
@@ -925,6 +979,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const onItemPointerDown = (e: React.PointerEvent, item: TimelineItem, mode: "move" | "resize-l" | "resize-r") => {
     e.stopPropagation();
     setSelectedItemId(item.id);
+    if (item.kind === "video") dragSnapshotRef.current = bundleRef.current;
     dragItemRef.current = { id: item.id, kind: item.kind, startX: e.clientX, origStart: item.start, origEnd: item.end, mode };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -1058,11 +1113,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     }
 
     if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
+      const snapshot = dragSnapshotRef.current;
+      dragSnapshotRef.current = null;
+      if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
       try {
         const edl = expandEdlToFit(bundleRef.current.edl);
         if (edl !== bundleRef.current.edl) {
           const next = { ...bundleRef.current, edl };
-          setBundle(next); bundleRef.current = next;
+          setBundle(next, { history: false }); bundleRef.current = next;
         }
         await ds.saveEdl(trackId, edl);
         setDropNotice("Видео-сегмент сохранён в EDL.");
@@ -1105,6 +1163,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     e.stopPropagation();
     e.preventDefault();
     setSelectedItemId(item.id);
+    volSnapshotRef.current = bundleRef.current;
     volDragRef.current = { itemId: item.id, startY: e.clientY, origDb: gainToDb(getAudioVolume(item)) };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -1120,7 +1179,10 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const drag = volDragRef.current;
     if (!drag) return;
     volDragRef.current = null;
+    const snapshot = volSnapshotRef.current;
+    volSnapshotRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
     if (trackId && bundleRef.current?.edl) {
       try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); onChanged?.(); } catch { /* keep local */ }
     }
@@ -1246,16 +1308,29 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === "z") {
+          e.preventDefault();
+          if (e.shiftKey) redo(); else undo();
+          return;
+        }
+        if (key === "y") {
+          e.preventDefault();
+          redo();
+          return;
+        }
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedItem) {
-        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-        if (tag === "input" || tag === "textarea" || tag === "select") return;
         e.preventDefault();
         void deleteSelectedItem();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedItem, bundle, trackId]);
+  }, [selectedItem, bundle, trackId, undo, redo, deleteSelectedItem]);
 
   const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
   const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
@@ -1648,6 +1723,14 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <span className="editor-stage-meta">{segments.length} видео · {events.length} субтитров · {fmtTime(duration)}</span>
           </div>
           <div className="editor-timeline-head-right">
+            <div className="editor-history-btns" role="group" aria-label="История изменений">
+              <button type="button" className="editor-history-btn" title="Отменить (Ctrl+Z)" aria-label="Отменить" disabled={!canUndo} onClick={undo}>
+                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M7.5 5 4 8.5 7.5 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/><path d="M4.5 8.5h7a4 4 0 0 1 0 8H9" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+              </button>
+              <button type="button" className="editor-history-btn" title="Повторить (Ctrl+Shift+Z)" aria-label="Повторить" disabled={!canRedo} onClick={redo}>
+                <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M12.5 5 16 8.5 12.5 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/><path d="M15.5 8.5h-7a4 4 0 0 0 0 8H11" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+              </button>
+            </div>
             <label className="editor-zoom-label">Масштаб
               <input type="range" min={30} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
             </label>
