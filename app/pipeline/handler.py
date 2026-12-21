@@ -43,8 +43,8 @@ def make_quick_pipeline_handler(
         projects = ProjectService(db=ctx.db, settings=ctx.settings, device_id=ctx.settings.device_id or f"worker-{uuid.uuid4().hex[:8]}", drive=drive)
         tracks = TrackService(db=ctx.db, settings=ctx.settings, projects=projects)
         lyrics = LyricsService(settings=ctx.settings, projects=projects, tracks=tracks)
-        footage = FootageService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks)
-        render = RenderService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks)
+        footage = FootageService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks, runtime=None)
+        render = RenderService(db=ctx.db, settings=ctx.settings, projects=projects, tracks=tracks, footage=footage, runtime=None)
 
         result: dict[str, Any] = {"track_id": track.id, "steps": []}
 
@@ -86,7 +86,11 @@ def make_quick_pipeline_handler(
             background_mode=str(payload.get("background_mode") or "mood"),
             progress=lambda msg, p: ctx.progress(f"footage: {msg}", 0.35 + float(p) * 0.2),
         )
-        result["plan"] = {"segments": len((plan.get("edl") or {}).get("video_tracks", [{}])[0].get("segments", [])) if isinstance(plan, dict) else None}
+        result["plan"] = {
+            "segments": int(plan.get("segments") or 0) if isinstance(plan, dict) else 0,
+            "edl_id": plan.get("edl_id") if isinstance(plan, dict) else None,
+            "duration_sec": plan.get("duration_sec") if isinstance(plan, dict) else None,
+        }
         result["steps"].append("footage_plan")
 
         # 3) Render

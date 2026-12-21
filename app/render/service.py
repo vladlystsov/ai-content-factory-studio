@@ -453,12 +453,30 @@ class RenderService:
                 encoder="aac",
                 cuts_frames=[int(v) for v in compiled["cuts_frames"]],
                 cuts_sec=[float(v) for v in compiled["cuts_sec"]],
-                segments=[],
+                segments=[
+                    RenderSegment(
+                        index=int(item["index"]),
+                        asset_id=str(item["asset_id"]),
+                        in_sec=float(item["in_sec"]),
+                        out_sec=float(item["out_sec"]),
+                        frames=int(item["frames"]),
+                        timeline_start_frame=int(item["timeline_start_frame"]),
+                        timeline_end_frame=int(item["timeline_end_frame"]),
+                    )
+                    for item in compiled["segments"]
+                ],
                 audio=RenderAudioRef(asset_id=edl.audio.asset_id, in_sec=edl.audio.in_sec, out_sec=edl.audio.out_sec),
                 subtitles=RenderSubtitlesRef(ass_sha256=None),
                 models={"renderer": "ffmpeg", "encoder": "aac", "mode": "audio_only"},
             )
-            qa = QaReport(job_id=render_manifest.job_id, variant=variant, status="passed", checks=[], artifacts={"audio": True})
+            qa = QaReport(
+                job_id=render_manifest.job_id,
+                variant=variant,
+                status=QaStatus.PASS,
+                score=1.0,
+                checks=[],
+                artifacts={"audio": "true"},
+            )
             _atomic_write_text(manifest_path, _json_dumps(render_manifest.model_dump(mode="json", by_alias=True)))
             _atomic_write_text(qa_path, _json_dumps(qa.model_dump(mode="json")))
             return RenderVariantResult(
@@ -738,6 +756,7 @@ class RenderService:
                 {
                     "variant": item.variant,
                     "video_path": item.video_path,
+                    "audio_path": item.audio_path,
                     "manifest_path": item.manifest_path,
                     "qa_path": item.qa_path,
                     "ass_path": item.ass_path,
@@ -847,6 +866,7 @@ class RenderService:
         base = project_dir / "renders" / job_id
         paths: dict[str, Path] = {
             f"{prefix}.mp4": base / f"{prefix}.mp4",
+            f"{prefix}.m4a": base / f"{prefix}.m4a",
             f"{prefix}.render_manifest.json": base / f"{prefix}.render_manifest.json",
             f"{prefix}.qa_report.json": base / f"{prefix}.qa_report.json",
             f"{prefix}.ass": base / f"{prefix}.ass",
