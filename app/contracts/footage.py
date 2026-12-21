@@ -65,4 +65,5 @@ class PreviewData(ACFModel):
     edl: EditDecisionList
     subtitle_events: list[SubtitleEvent] = Field(default_factory=list)
     proxy_urls: dict[str, str] = Field(default_factory=dict)
+    proxies_ready: bool = False
     audio_url: str

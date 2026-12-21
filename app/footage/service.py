@@ -160,11 +160,15 @@ class FootageService:
             except ValidationError:
                 analysis = None
         stream_url = f"/api/assets/{asset.id}/stream"
+        # Poster JPEG built once by FFmpeg on first request; the old value
+        # pointed at the full video stream and forced the browser to decode
+        # the original on every footage card / storyboard thumbnail.
+        thumb_url = f"/api/assets/{asset.id}/thumb"
         return FootageItem(
             asset_id=asset.id,
             name=asset.original_name or asset.id,
             stream_url=stream_url,
-            thumb_url=stream_url,
+            thumb_url=thumb_url,
             duration_sec=max(0.0, float(asset.duration_sec or 0.0)),
             width=asset.width,
             height=asset.height,
@@ -926,6 +930,9 @@ class FootageService:
             edl=edl,
             subtitle_events=events,
             proxy_urls=proxy_urls,
+            proxies_ready=all(
+                self.proxy_path(asset_id).is_file() for asset_id in proxy_urls
+            ),
             audio_url=f"/api/assets/{edl.audio.asset_id}/stream",
         )
 
@@ -994,6 +1001,10 @@ class FootageService:
         for index, asset in enumerate(assets):
             if progress is not None:
                 progress(f"building proxy {index + 1}/{len(assets)}", index / total)
+            destination = self.proxy_path(asset.id)
+            if destination.is_file() and destination.stat().st_size > 0:
+                proxies[asset.id] = f"cache/proxies/{asset.id}/540p.mp4"
+                continue
             source = self.settings.workspace_root / asset.local_path
             if not source.is_file():
                 cached = self.settings.workspace_root / "cache" / asset.sha256
@@ -1002,7 +1013,6 @@ class FootageService:
                 else:
                     errors[asset.id] = "локальный файл ассета отсутствует"
                     continue
-            destination = self.proxy_path(asset.id)
             destination.parent.mkdir(parents=True, exist_ok=True)
             tmp = destination.with_name(f"{destination.name}.tmp.mp4")
             built = False

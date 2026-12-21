@@ -119,6 +119,7 @@ export type PreviewData = {
   edl: EditDecisionList;
   subtitle_events: SubtitleEvent[];
   proxy_urls: Record<string, string>;
+  proxies_ready?: boolean;
   audio_url: string;
 };
 

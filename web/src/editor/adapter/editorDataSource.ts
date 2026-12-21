@@ -87,7 +87,7 @@ const liveEditorDataSource: EditorDataSource = {
         asset_id: result.asset.id,
         name: result.asset.original_name,
         stream_url: `/api/assets/${encodeURIComponent(result.asset.id)}/stream`,
-        thumb_url: `/api/assets/${encodeURIComponent(result.asset.id)}/stream`,
+        thumb_url: `/api/assets/${encodeURIComponent(result.asset.id)}/thumb`,
         duration_sec: result.asset.duration_sec ?? 0,
         width: result.asset.width,
         height: result.asset.height,

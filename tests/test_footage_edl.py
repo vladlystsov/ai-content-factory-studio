@@ -92,7 +92,7 @@ def test_footage_pool_analyze_flags_plan_edl_preview_and_proxy(tmp_path: Path) -
             assert item["excluded"] is False
             assert item["locked"] is False
             assert item["stream_url"] == f"/api/assets/{item['asset_id']}/stream"
-            assert item["thumb_url"] == item["stream_url"]
+            assert item["thumb_url"] == f"/api/assets/{item['asset_id']}/thumb"
             assert item["width"] == 540
             assert item["height"] == 960
             assert 3.9 <= item["duration_sec"] <= 4.1
@@ -278,6 +278,12 @@ def test_footage_pool_analyze_flags_plan_edl_preview_and_proxy(tmp_path: Path) -
         }
         assert set(preview_body["proxy_urls"]) == used_ids
         assert all(url.endswith("/proxy") for url in preview_body["proxy_urls"].values())
+        assert preview_body["proxies_ready"] is False
+        # Before the proxy exists the route falls back to the original and must
+        # not let the browser cache that heavy file under the proxy URL.
+        fallback = client.get(f"/api/assets/{clip1['id']}/proxy")
+        assert fallback.status_code == 200
+        assert fallback.headers["cache-control"] == "no-store"
 
         proxy_job = client.post(f"/api/tracks/{track_id}/preview/proxy")
         assert proxy_job.status_code == 202, proxy_job.text
@@ -289,8 +295,17 @@ def test_footage_pool_analyze_flags_plan_edl_preview_and_proxy(tmp_path: Path) -
         streamed = client.get(f"/api/assets/{clip1['id']}/proxy")
         assert streamed.status_code == 200
         assert streamed.headers["content-type"].startswith("video/")
+        assert "max-age" in streamed.headers["cache-control"]
         assert len(streamed.content) > 0
+        assert client.get(f"/api/assets/{clip1['id']}/proxy", headers={"Range": "bytes=0-99"}).status_code in (200, 206)
         assert client.get("/api/assets/nope/proxy").status_code == 404
+        refreshed_preview = client.get(f"/api/tracks/{track_id}/preview/data").json()
+        assert refreshed_preview["proxies_ready"] is True
+        # Re-running the proxy job skips already built files.
+        rebuilt = client.post(f"/api/tracks/{track_id}/preview/proxy")
+        assert rebuilt.status_code == 202, rebuilt.text
+        assert rebuilt.json()["job"]["status"] == "done"
+        assert rebuilt.json()["job"]["result"]["count"] == len(used_ids)
 
 
 def test_plan_uses_lyrics_subtitles_and_requires_video_pool(tmp_path: Path) -> None:

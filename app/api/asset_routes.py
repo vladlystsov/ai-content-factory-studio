@@ -2,12 +2,22 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import AssetServiceDep, AuthDep
+from app.api.deps import AssetServiceDep, AuthDep, SettingsDep
 from app.assets.service import asset_dict
+from app.media.derivatives import (
+    DEFAULT_THUMB_TIME,
+    MediaDerivativeError,
+    compute_waveform,
+    derivatives_root,
+    render_filmstrip,
+    render_thumb,
+)
+
+MEDIA_CACHE_HEADERS = {"Cache-Control": "private, max-age=86400"}
 
 
 class ImportUrlRequest(BaseModel):
@@ -96,7 +106,129 @@ def stream_asset(
     return FileResponse(
         path,
         media_type=asset.mime or "application/octet-stream",
-        headers={"Content-Disposition": f'inline; filename="{asset.id}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{asset.id}"',
+            **MEDIA_CACHE_HEADERS,
+        },
+    )
+
+
+def _asset_source(
+    asset_id: str,
+    auth: AuthDep,
+    service: AssetServiceDep,
+) -> tuple[Any, Any]:
+    asset, _project = service.resolve_owned(auth.workspace, asset_id)
+    source = service.resolve_existing_path(asset)
+    if source is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "asset_file_missing", "message": "Файл ассета не найден на диске"},
+        )
+    return asset, source
+
+
+def _derivative_error(exc: MediaDerivativeError) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "derivative_failed", "message": str(exc)[:300]},
+    )
+
+
+@router.get("/assets/{asset_id}/waveform")
+def asset_waveform(
+    asset_id: str,
+    auth: AuthDep,
+    service: AssetServiceDep,
+    settings: SettingsDep,
+    bars: int = Query(default=160, ge=8, le=2000),
+) -> JSONResponse:
+    """Cached server-side waveform peaks so the browser never decodes media."""
+    asset, source = _asset_source(asset_id, auth, service)
+    cache_path = derivatives_root(settings) / asset.id / f"waveform-{bars}.json"
+    try:
+        payload = compute_waveform(
+            source, bars=bars, cache_path=cache_path, settings=settings
+        )
+    except MediaDerivativeError as exc:
+        raise _derivative_error(exc) from exc
+    return JSONResponse(payload, headers=MEDIA_CACHE_HEADERS)
+
+
+@router.get("/assets/{asset_id}/filmstrip")
+def asset_filmstrip(
+    asset_id: str,
+    auth: AuthDep,
+    service: AssetServiceDep,
+    settings: SettingsDep,
+    in_sec: float = Query(default=0.0, ge=0.0, le=86_400.0, alias="in"),
+    out_sec: float = Query(default=0.0, ge=0.0, le=86_400.0, alias="out"),
+    count: int = Query(default=5, ge=1, le=10),
+) -> FileResponse:
+    """Cached horizontal JPEG sprite with `count` frames for a timeline clip."""
+    asset, source = _asset_source(asset_id, auth, service)
+    duration = max(0.0, float(asset.duration_sec or 0.0))
+    start = max(0.0, in_sec)
+    end = max(start + 0.1, out_sec)
+    if duration > 0:
+        start = min(start, max(0.0, duration - 0.1))
+        end = min(max(end, start + 0.1), duration)
+    # Quantize so tiny float jitter in the EDL does not create cache misses.
+    cache_name = f"filmstrip-{round(start, 2):.2f}-{round(end, 2):.2f}-{count}.jpg"
+    destination = derivatives_root(settings) / asset.id / cache_name
+    try:
+        render_filmstrip(
+            source,
+            start=start,
+            end=end,
+            count=count,
+            destination=destination,
+            settings=settings,
+        )
+    except MediaDerivativeError as exc:
+        raise _derivative_error(exc) from exc
+    return FileResponse(
+        destination,
+        media_type="image/jpeg",
+        headers={
+            "Content-Disposition": f'inline; filename="{asset.id}-filmstrip.jpg"',
+            **MEDIA_CACHE_HEADERS,
+        },
+    )
+
+
+@router.get("/assets/{asset_id}/thumb")
+def asset_thumb(
+    asset_id: str,
+    auth: AuthDep,
+    service: AssetServiceDep,
+    settings: SettingsDep,
+    t: float = Query(default=DEFAULT_THUMB_TIME, ge=0.0, le=86_400.0),
+) -> FileResponse:
+    """Cached JPEG poster frame for footage cards and storyboards."""
+    asset, source = _asset_source(asset_id, auth, service)
+    duration = max(0.0, float(asset.duration_sec or 0.0))
+    time_sec = max(0.0, t)
+    if duration > 0:
+        time_sec = min(time_sec, max(0.0, duration - 0.1))
+    bucket = int(time_sec)
+    destination = derivatives_root(settings) / asset.id / f"thumb-{bucket}.jpg"
+    try:
+        render_thumb(
+            source,
+            time_sec=float(bucket),
+            destination=destination,
+            settings=settings,
+        )
+    except MediaDerivativeError as exc:
+        raise _derivative_error(exc) from exc
+    return FileResponse(
+        destination,
+        media_type="image/jpeg",
+        headers={
+            "Content-Disposition": f'inline; filename="{asset.id}-thumb.jpg"',
+            **MEDIA_CACHE_HEADERS,
+        },
     )
 
 

@@ -199,7 +199,14 @@ export function StoryboardPanel({
                     className="editor-story-card"
                   >
                     <div className="editor-story-thumb-wrap">
-                      {asset?.stream_url ? (
+                      {asset?.thumb_url ? (
+                        <img
+                          className="editor-story-thumb"
+                          src={asset.thumb_url}
+                          alt=""
+                          loading="lazy"
+                        />
+                      ) : asset?.stream_url ? (
                         <video
                           className="editor-story-thumb"
                           src={asset.stream_url}
