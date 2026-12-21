@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 type Props = {
   src: string;
+  assetId?: string;
   height?: number;
   volume?: number;
   fadeInSec?: number;
@@ -13,51 +14,85 @@ type Props = {
 const peakCache = new Map<string, number[]>();
 const inflight = new Map<string, Promise<number[]>>();
 
-async function loadPeaks(src: string, bars = 160): Promise<number[]> {
+function assetIdFromSrc(src: string): string | null {
+  const match = /\/api\/assets\/([^/?#]+)\//.exec(src);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function loadServerPeaks(assetId: string, bars: number): Promise<number[]> {
+  const res = await fetch(
+    `/api/assets/${encodeURIComponent(assetId)}/waveform?bars=${bars}`,
+    { credentials: "include" },
+  );
+  if (!res.ok) throw new Error(`waveform ${res.status}`);
+  const payload = (await res.json()) as { peaks?: unknown };
+  if (!Array.isArray(payload.peaks)) throw new Error("waveform invalid payload");
+  return payload.peaks.map((value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+  });
+}
+
+async function loadClientPeaks(src: string, bars: number): Promise<number[]> {
+  const res = await fetch(src, { credentials: "include" });
+  if (!res.ok) throw new Error(`audio ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new Ctx();
+  try {
+    const audio = await ctx.decodeAudioData(buf.slice(0));
+    const channels = [];
+    for (let c = 0; c < audio.numberOfChannels; c++) channels.push(audio.getChannelData(c));
+    const total = audio.length;
+    const block = Math.max(1, Math.floor(total / bars));
+    const peaks: number[] = [];
+    for (let i = 0; i < bars; i++) {
+      const start = i * block;
+      const end = Math.min(total, start + block);
+      let sum = 0;
+      let count = 0;
+      for (let j = start; j < end; j += Math.max(1, Math.floor(block / 32))) {
+        let s = 0;
+        for (let c = 0; c < channels.length; c++) s += Math.abs(channels[c][j] || 0);
+        sum += s / Math.max(1, channels.length);
+        count++;
+      }
+      peaks.push(count ? sum / count : 0);
+    }
+    const max = Math.max(0.001, ...peaks);
+    return peaks.map((v) => Math.min(1, v / max));
+  } finally {
+    void ctx.close().catch(() => undefined);
+  }
+}
+
+async function loadPeaks(src: string, bars = 160, preferredAssetId?: string): Promise<number[]> {
   const key = `${src}|${bars}`;
   const cached = peakCache.get(key);
   if (cached) return cached;
   const ex = inflight.get(key);
   if (ex) return ex;
   const p = (async () => {
-    const res = await fetch(src);
-    if (!res.ok) throw new Error(`audio ${res.status}`);
-    const buf = await res.arrayBuffer();
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    try {
-      const audio = await ctx.decodeAudioData(buf.slice(0));
-      const channels = [];
-      for (let c = 0; c < audio.numberOfChannels; c++) channels.push(audio.getChannelData(c));
-      const total = audio.length;
-      const block = Math.max(1, Math.floor(total / bars));
-      const peaks: number[] = [];
-      for (let i = 0; i < bars; i++) {
-        const start = i * block;
-        const end = Math.min(total, start + block);
-        let sum = 0;
-        let count = 0;
-        for (let j = start; j < end; j += Math.max(1, Math.floor(block / 32))) {
-          let s = 0;
-          for (let c = 0; c < channels.length; c++) s += Math.abs(channels[c][j] || 0);
-          sum += s / Math.max(1, channels.length);
-          count++;
-        }
-        peaks.push(count ? sum / count : 0);
+    let peaks: number[] | null = null;
+    const assetId = preferredAssetId || assetIdFromSrc(src);
+    if (assetId) {
+      // Server-side peaks: built once by FFmpeg (or stdlib for WAV) and cached
+      // on disk, so the browser never downloads/decodes the whole media file.
+      try {
+        peaks = await loadServerPeaks(assetId, bars);
+      } catch {
+        peaks = null;
       }
-      const max = Math.max(0.001, ...peaks);
-      const norm = peaks.map((v) => Math.min(1, v / max));
-      peakCache.set(key, norm);
-      return norm;
-    } finally {
-      void ctx.close().catch(() => undefined);
     }
+    if (!peaks) peaks = await loadClientPeaks(src, bars);
+    peakCache.set(key, peaks);
+    return peaks;
   })().finally(() => { inflight.delete(key); });
   inflight.set(key, p);
   return p;
 }
 
-export function Waveform({ src, height = 48, volume = 1, fadeInSec = 0, fadeOutSec = 0, durationSec = 0, className }: Props) {
+export const Waveform = memo(function Waveform({ src, assetId, height = 48, volume = 1, fadeInSec = 0, fadeOutSec = 0, durationSec = 0, className }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [peaks, setPeaks] = useState<number[] | null>(() => peakCache.get(`${src}|160`) ?? null);
   const [err, setErr] = useState<string | null>(null);
@@ -69,9 +104,9 @@ export function Waveform({ src, height = 48, volume = 1, fadeInSec = 0, fadeOutS
     const cached = peakCache.get(key);
     if (cached) { setPeaks(cached); setErr(null); return; }
     setErr(null);
-    void loadPeaks(src, 160).then((p) => { if (!cancelled) setPeaks(p); }).catch((e) => { if (!cancelled) setErr(e instanceof Error ? e.message : "waveform error"); });
+    void loadPeaks(src, 160, assetId).then((p) => { if (!cancelled) setPeaks(p); }).catch((e) => { if (!cancelled) setErr(e instanceof Error ? e.message : "waveform error"); });
     return () => { cancelled = true; };
-  }, [src]);
+  }, [src, assetId]);
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -130,4 +165,4 @@ export function Waveform({ src, height = 48, volume = 1, fadeInSec = 0, fadeOutS
   }, [peaks, err, height, volume, fadeInSec, fadeOutSec, durationSec]);
 
   return <canvas ref={canvasRef} className={className} style={{ width: "100%", height, display: "block" }} />;
-}
+});

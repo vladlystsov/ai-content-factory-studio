@@ -220,24 +220,46 @@ async function loadFilmstrip(src: string, inSec: number, outSec: number, count: 
   return promise;
 }
 
-function VideoFilmstrip({ src, inSec, outSec }: { src: string; inSec: number; outSec: number }) {
+function assetIdFromSrc(src: string): string | null {
+  const match = /\/api\/assets\/([^/?#]+)\//.exec(src);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function VideoFilmstrip({ src, assetId, inSec, outSec }: { src: string; assetId?: string; inSec: number; outSec: number }) {
+  const resolvedId = assetId ?? assetIdFromSrc(src);
+  const start = Math.max(0, inSec);
+  const end = Math.max(start + 0.1, outSec);
+  const spriteUrl = resolvedId
+    ? `/api/assets/${encodeURIComponent(resolvedId)}/filmstrip?in=${start.toFixed(2)}&out=${end.toFixed(2)}&count=5`
+    : null;
+  const [spriteFailed, setSpriteFailed] = useState(false);
   const [shots, setShots] = useState<string[]>(() => {
     const key = `${src}|${inSec.toFixed(2)}|${outSec.toFixed(2)}|5`;
     return filmstripCache.get(key) ?? [];
   });
+  useEffect(() => { setSpriteFailed(false); }, [spriteUrl]);
   useEffect(() => {
     let cancelled = false;
+    if (spriteUrl && !spriteFailed) { setShots([]); return; }
     if (!src) { setShots([]); return; }
     const key = `${src}|${inSec.toFixed(2)}|${outSec.toFixed(2)}|5`;
     const cached = filmstripCache.get(key);
     if (cached) { setShots(cached); return; }
+    // Fallback: decode frames in the browser only if the server sprite is unavailable.
     void loadFilmstrip(src, inSec, outSec, 5).then((out) => {
       if (!cancelled) setShots(out);
     }).catch(() => {
       if (!cancelled) setShots([]);
     });
     return () => { cancelled = true; };
-  }, [src, inSec, outSec]);
+  }, [src, inSec, outSec, spriteUrl, spriteFailed]);
+  if (spriteUrl && !spriteFailed) {
+    return (
+      <span className="editor-clip-filmstrip editor-clip-filmstrip-real editor-clip-filmstrip-sprite" aria-hidden="true">
+        <img src={spriteUrl} alt="" draggable={false} loading="lazy" onError={() => setSpriteFailed(true)} />
+      </span>
+    );
+  }
   if (shots.length === 0) return <span className="editor-clip-filmstrip" aria-hidden="true" />;
   return <span className="editor-clip-filmstrip editor-clip-filmstrip-real" aria-hidden="true">{shots.map((s, i) => (<img key={i} src={s} alt="" loading="lazy" />))}</span>;
 }
@@ -442,6 +464,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const currentSource = currentSegment ? footage.find((it) => it.asset_id === currentSegment.asset_id)?.stream_url : undefined;
   const timelineVideoUrl = currentProxyUrl ?? currentSource ?? "";
   const audioUrl = preview?.audio_url ?? "";
+  const nextSegment = currentSegment
+    ? segments.find((s) => s.timeline_start >= currentSegment.timeline_end - 0.02)
+    : undefined;
+  const nextSegmentUrl = nextSegment
+    ? (preview?.proxy_urls?.[nextSegment.asset_id] || footage.find((it) => it.asset_id === nextSegment.asset_id)?.stream_url || "")
+    : "";
+
+  // Warm up 540p proxies in the background as soon as the timeline loads so
+  // playback uses small H.264 files instead of 4K originals.
+  const autoProxyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (ds.mock || !trackId || !preview || preview.proxies_ready) return;
+    if (Object.keys(preview.proxy_urls ?? {}).length === 0) return;
+    if (autoProxyRef.current === trackId) return;
+    autoProxyRef.current = trackId;
+    void ds.buildProxy(trackId).catch(() => undefined);
+  }, [ds, trackId, preview]);
 
   const extraAudios = useMemo(() => {
     const arr = (bundle?.edl?.audio_tracks ?? []) as any[];
@@ -1406,17 +1445,30 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   ref={videoRef}
                   className="editor-preview-video"
                   src={previewVideoUrl}
+                  preload="auto"
                   onTimeUpdate={onVideoTime}
                   onEnded={onVideoEnded}
                   onLoadedMetadata={onVideoTime}
                   playsInline
-                  muted={tracks.find(t => t.id === 't-video' || t.id === 'vtrack-0')?.muted ?? false}
+                  muted={previewMode === "render" && renderedVideoUrl ? (tracks.find(t => t.id === 't-video' || t.id === 'vtrack-0')?.muted ?? false) : true}
                 />
               ) : (
                 <div className="editor-preview-empty">
                   <div className="editor-preview-empty-title">Превью появится после плана/рендера</div>
                   <div className="editor-preview-empty-sub">Соберите ролик в «Быстром ролике» или постройте EDL в Storyboard.</div>
                 </div>
+              )}
+              {nextSegmentUrl && nextSegmentUrl !== previewVideoUrl && !(previewMode === "render" && renderedVideoUrl) && (
+                <video
+                  key={`preload-${nextSegmentUrl}`}
+                  className="editor-preview-preload"
+                  src={nextSegmentUrl}
+                  preload="auto"
+                  playsInline
+                  muted
+                  aria-hidden="true"
+                  tabIndex={-1}
+                />
               )}
               {activeOverlays.map((ov) => (
                 <video
@@ -1857,7 +1909,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                           <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.kind === "subtitle" ? it.label : it.label}</span>
                           {it.kind === "video" && vti > 0 && <span className="editor-clip-fx" title="Overlay / эффект-дорожка">fx</span>}
-                          {it.kind === "video" && seg && <VideoFilmstrip src={src} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
+                          {it.kind === "video" && seg && <VideoFilmstrip src={src} assetId={seg.asset_id} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
                           {it.kind === "video" && !seg && <span className="editor-clip-filmstrip" aria-hidden="true" />}
                           {it.kind === "video" && src && (
                             <div className="editor-clip-video-wave" title="Аудио видео (можно отделить в инспекторе)">

@@ -195,6 +195,17 @@ class AssetService:
     def resolve_asset_path(self, asset: Asset) -> Path:
         return self.settings.workspace_root / asset.local_path
 
+    def resolve_existing_path(self, asset: Asset) -> Path | None:
+        """Return the on-disk file for `asset`, falling back to the sha256 cache."""
+        primary = self.resolve_asset_path(asset)
+        if primary.is_file():
+            return primary
+        if asset.sha256:
+            cached = self.cache_path(asset.sha256)
+            if cached.is_file():
+                return cached
+        return None
+
     # ------------------------------------------------------------------ queries
     def list_assets(self, project: Project) -> list[Asset]:
         return list(

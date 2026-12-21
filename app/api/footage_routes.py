@@ -42,6 +42,7 @@ def _preview_payload(preview: PreviewData) -> dict[str, Any]:
             event.model_dump(mode="json") for event in preview.subtitle_events
         ],
         "proxy_urls": preview.proxy_urls,
+        "proxies_ready": preview.proxies_ready,
         "audio_url": preview.audio_url,
     }
 
@@ -187,14 +188,22 @@ def stream_proxy(
         return FileResponse(
             proxy,
             media_type="video/mp4",
-            headers={"Content-Disposition": f'inline; filename="{asset.id}.mp4"'},
+            headers={
+                "Content-Disposition": f'inline; filename="{asset.id}.mp4"',
+                "Cache-Control": "private, max-age=86400",
+            },
         )
-    source = assets.resolve_asset_path(asset)
+    source = assets.resolve_existing_path(asset) or assets.resolve_asset_path(asset)
     if source.is_file():
         return FileResponse(
             source,
             media_type=asset.mime or "application/octet-stream",
-            headers={"Content-Disposition": f'inline; filename="{asset.id}"'},
+            headers={
+                "Content-Disposition": f'inline; filename="{asset.id}"',
+                # Never cache the heavy original under the proxy URL: once the
+                # 540p proxy is built the editor must pick it up immediately.
+                "Cache-Control": "no-store",
+            },
         )
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,

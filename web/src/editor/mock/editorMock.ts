@@ -637,6 +637,7 @@ export function createMockEditorDataSource(): EditorDataSource {
         edl: clone(edl),
         subtitle_events: clone(events),
         proxy_urls: {},
+        proxies_ready: true,
         audio_url: "",
       };
       return preview;

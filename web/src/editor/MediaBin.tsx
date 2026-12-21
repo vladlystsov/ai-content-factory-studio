@@ -27,6 +27,25 @@ function formatClock(value: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+function FootageThumb({ item }: { item: FootageItem }) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  if (item.thumb_url && !thumbFailed) {
+    return (
+      <img
+        className="editor-footage-thumb"
+        src={item.thumb_url}
+        alt=""
+        loading="lazy"
+        onError={() => setThumbFailed(true)}
+      />
+    );
+  }
+  if (item.stream_url) {
+    return <video className="editor-footage-thumb" src={item.stream_url} muted playsInline preload="metadata" />;
+  }
+  return <div className="editor-footage-thumb editor-footage-thumb-fallback" />;
+}
+
 export function MediaBin({
   projectId,
   manifest,
@@ -391,11 +410,7 @@ export function MediaBin({
                   title="Перетащите на таймлайн"
                 >
                   <div className="editor-footage-thumb-wrap">
-                    {item.stream_url ? (
-                      <video className="editor-footage-thumb" src={item.stream_url} muted playsInline preload="metadata" />
-                    ) : (
-                      <div className="editor-footage-thumb editor-footage-thumb-fallback" />
-                    )}
+                    <FootageThumb item={item} />
                     {item.duration_sec ? <span className="editor-footage-duration-badge">{formatClock(item.duration_sec)}</span> : null}
                     {item.excluded ? <span className="editor-footage-excluded-badge">скрыт</span> : null}
                   </div>
