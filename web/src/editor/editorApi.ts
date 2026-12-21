@@ -660,6 +660,49 @@ export async function resolveFont(family: string): Promise<{ family: string; var
   return jsonRequest(`/api/library/fonts/resolve?${params.toString()}`);
 }
 
+export type AssetLibraryCategory = "sounds" | "music" | "effects" | "fonts" | "video" | "image";
+
+export type AssetLibraryItem = {
+  id: string;
+  name: string;
+  category: AssetLibraryCategory;
+  kind: "audio" | "font" | "video" | "image";
+  file: string;
+  bytes: number;
+  sha256: string;
+  license: string;
+  author: string;
+  source: string;
+  description: string;
+  duration_sec?: number | null;
+  cached: boolean;
+};
+
+export type AssetLibraryCatalog = {
+  configured: boolean;
+  name: string;
+  version: number;
+  source: "remote" | "cache" | "none";
+  stale: boolean;
+  skipped: number;
+  assets: AssetLibraryItem[];
+};
+
+export function assetLibraryCatalog(refresh = false): Promise<AssetLibraryCatalog> {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "true");
+  const query = params.toString();
+  return jsonRequest<AssetLibraryCatalog>(`/api/library/assets/catalog${query ? `?${query}` : ""}`);
+}
+
+export function downloadLibraryAsset(assetId: string): Promise<{ asset: AssetLibraryItem; downloaded: boolean; bytes: number; file_url: string }> {
+  return jsonRequest(`/api/library/assets/${encodeURIComponent(assetId)}/download`, { method: "POST" });
+}
+
+export function libraryAssetFileUrl(assetId: string): string {
+  return `/api/library/assets/${encodeURIComponent(assetId)}/file`;
+}
+
 
 export function buildMotionInput(trackId: string): Promise<{ motion_input: any; path: string }> {
   return jsonRequest(`/api/tracks/${encodeURIComponent(trackId)}/motion/build`, { method: "POST" });

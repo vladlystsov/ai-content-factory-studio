@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
+from app.assets.library import LibraryError
 from app.assets.service import AssetNotFound, AssetValidationError
 from app.auth.google import OAuthError
 from app.drive.client import DriveAuthError, DriveError
@@ -32,7 +33,25 @@ def _response(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=error_payload(code, message))
 
 
+LIBRARY_ERROR_STATUS = {
+    "library_not_configured": 503,
+    "library_asset_not_found": 404,
+    "library_asset_not_cached": 404,
+    "library_manifest_invalid": 502,
+    "library_manifest_unavailable": 502,
+    "library_download_failed": 502,
+    "library_file_too_large": 413,
+    "library_size_mismatch": 422,
+    "library_sha256_mismatch": 422,
+}
+
+
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(LibraryError)
+    async def _library_error(_request: Request, exc: LibraryError) -> JSONResponse:
+        status_code = LIBRARY_ERROR_STATUS.get(exc.code, 502)
+        return _response(status_code, exc.code, exc.message)
+
     @app.exception_handler(ProjectNotFound)
     async def _project_not_found(_request: Request, _exc: ProjectNotFound) -> JSONResponse:
         return _response(404, "project_not_found", "Проект не найден")

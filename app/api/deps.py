@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.assets.library import LibraryService
 from app.assets.service import AssetService
 from app.auth.google import GoogleOAuthClient
 from app.auth.service import AuthService, get_or_create_workspace
@@ -177,6 +178,13 @@ def get_style_service(settings: SettingsDep) -> StyleService:
 
 
 StyleServiceDep = Annotated[StyleService, Depends(get_style_service)]
+
+
+def get_library_service(settings: SettingsDep) -> LibraryService:
+    return LibraryService(settings=settings)
+
+
+LibraryServiceDep = Annotated[LibraryService, Depends(get_library_service)]
 
 
 def get_render_service(

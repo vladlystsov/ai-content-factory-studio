@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     genre_classifier: str = Field(
         default="heuristic", validation_alias=_env("GENRE_CLASSIFIER")
     )
+
+    # Asset library manifest (Concat-inspired manifest + sha256 lazy cache)
+    asset_manifest_url: str | None = Field(
+        default=None, validation_alias=_env("ASSET_MANIFEST_URL")
+    )
     lyrics_transcriber: str = Field(
         default="draft", validation_alias=_env("LYRICS_TRANSCRIBER")
     )
@@ -127,6 +132,7 @@ class Settings(BaseSettings):
         "groq_api_key",
         "telegram_bot_token",
         "telegram_chat_id",
+        "asset_manifest_url",
         mode="before",
     )
     @classmethod
