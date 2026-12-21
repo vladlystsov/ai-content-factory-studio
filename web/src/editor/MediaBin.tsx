@@ -20,6 +20,13 @@ function formatSeconds(value: number): string {
   return `${Math.max(0, value).toFixed(1)} с`;
 }
 
+function formatClock(value: number): string {
+  const safe = Math.max(0, Math.round(value || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export function MediaBin({
   projectId,
   manifest,
@@ -368,7 +375,7 @@ export function MediaBin({
           ) : footage.length === 0 ? (
             <div className="editor-placeholder-card editor-placeholder-muted">Видео пока нет. Загрузите 2-3 вертикальных клипа (MP4/MOV/WebM), затем запустите анализ.</div>
           ) : (
-            <div className="editor-footage-list">
+            <div className="editor-footage-list editor-footage-grid">
               {footage.map((item) => (
                 <article
                   key={item.asset_id}
@@ -386,12 +393,13 @@ export function MediaBin({
                     ) : (
                       <div className="editor-footage-thumb editor-footage-thumb-fallback" />
                     )}
+                    {item.duration_sec ? <span className="editor-footage-duration-badge">{formatClock(item.duration_sec)}</span> : null}
+                    {item.excluded ? <span className="editor-footage-excluded-badge">скрыт</span> : null}
                   </div>
                   <div className="editor-footage-body">
                     <div className="editor-footage-name" title={item.name}>{item.name}</div>
                     <div className="editor-footage-meta">
-                      <span>{formatSeconds(item.duration_sec)}</span>
-                      {item.width && item.height ? <span>{item.width}×{item.height}</span> : null}
+                      {item.width && item.height ? <span>{item.width}×{item.height}</span> : <span>{formatSeconds(item.duration_sec)}</span>}
                       {item.analyzed ? <span className="editor-footage-tag">analyzed</span> : <span className="editor-footage-tag editor-footage-tag-muted">нет анализа</span>}
                     </div>
                     <div className="editor-footage-actions">
