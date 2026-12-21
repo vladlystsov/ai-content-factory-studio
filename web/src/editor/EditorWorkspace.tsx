@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ApiError, assetStreamUrl, createTrack, listTracks, type ProjectManifest } from "../api";
 import { importAssetFromUrl, type EdlBundle, type EditDecisionList, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
@@ -68,6 +68,39 @@ function fmtTime(sec: number): string {
   const s = Math.floor(safe % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
+
+function fmtTimecode(sec: number, fps: number): string {
+  const safe = Math.max(0, sec);
+  const f = Math.max(1, Math.round(fps || 30));
+  const totalFrames = Math.round(safe * f);
+  const frames = totalFrames % f;
+  const totalSec = Math.floor(totalFrames / f);
+  const s = totalSec % 60;
+  const m = Math.floor(totalSec / 60) % 60;
+  const h = Math.floor(totalSec / 3600);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}:${String(frames).padStart(2, "0")}`;
+}
+
+function Icon({ size = 14, children }: { size?: number; children: ReactNode }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {children}
+    </svg>
+  );
+}
+const IconRefresh = () => <Icon><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></Icon>;
+const IconExport = () => <Icon size={13}><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 20h16" /></Icon>;
+const IconSkipStart = () => <Icon size={15}><path d="M19 20 9 12l10-8v16Z" /><path d="M5 19V5" /></Icon>;
+const IconSkipEnd = () => <Icon size={15}><path d="m5 4 10 8-10 8V4Z" /><path d="M19 5v14" /></Icon>;
+const IconStepBack = () => <Icon size={15}><path d="m15 18-6-6 6-6" /></Icon>;
+const IconStepForward = () => <Icon size={15}><path d="m9 18 6-6-6-6" /></Icon>;
+const IconPlay = () => <Icon size={16}><path d="m7 4 13 8-13 8V4Z" fill="currentColor" /></Icon>;
+const IconPause = () => <Icon size={16}><path d="M8 4v16" /><path d="M16 4v16" /></Icon>;
+const IconEye = () => <Icon size={13}><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></Icon>;
+const IconEyeOff = () => <Icon size={13}><path d="m3 3 18 18" /><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2" /><path d="M6.3 6.5A17.4 17.4 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 4.2-.9" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></Icon>;
+const IconVolume = () => <Icon size={13}><path d="M11 5 6 9H2v6h4l5 4Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></Icon>;
+const IconVolumeOff = () => <Icon size={13}><path d="M11 5 6 9H2v6h4l5 4Z" /><path d="m22 9-6 6" /><path d="m16 9 6 6" /></Icon>;
+const IconTrash = () => <Icon size={13}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /></Icon>;
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
@@ -312,6 +345,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const segments = mainVideoTrack?.segments ?? [];
   const style: SubtitleStyle = selectedPreset?.config ?? DEFAULT_STYLE;
   const [width, height] = manifest.settings.resolution;
+  const fps = Math.max(1, Math.round(manifest.settings.fps || 30));
 
   // Sync UI tracks with real EDL tracks (preserve mute/hidden state)
   useEffect(() => {
@@ -1229,15 +1263,18 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     <div className="editor-shell" aria-label="Редактор">
       <div className="editor-topbar">
         <div className="editor-topbar-left">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>← Назад</button>
-          <div className="editor-title">
-            <span className="editor-title-name">{manifest.name || "Проект"}</span>
-            <span className="editor-title-sub">{trackId ? `Трек активен` : "Трек не выбран"} · {Math.round(duration)}с</span>
-          </div>
+          <button type="button" className="editor-topbar-icon" onClick={onClose} title="Назад к проектам" aria-label="Назад к проектам">←</button>
+          <button type="button" className="editor-topbar-icon" onClick={refresh} title="Обновить проект" aria-label="Обновить проект"><IconRefresh /></button>
+        </div>
+        <div className="editor-title editor-title-center">
+          <span className="editor-title-name">
+            {manifest.name || "Проект"}
+            <span className="editor-title-saved">сохранён</span>
+          </span>
+          <span className="editor-title-sub">{trackId ? "Трек активен" : "Трек не выбран"} · {Math.round(duration)} с · {fps} fps</span>
         </div>
         <div className="editor-topbar-right">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={refresh}>Обновить</button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab("Render")}>Экспорт / Render</button>
+          <button type="button" className="btn btn-primary btn-sm editor-export-btn" onClick={() => setTab("Render")}><IconExport />Экспорт</button>
         </div>
       </div>
 
@@ -1258,6 +1295,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         </aside>
 
         <section className="editor-center" aria-label="Превью">
+          <div className="editor-preview-head">
+            <span className="editor-preview-title">Превью</span>
+            <span className="editor-preview-meta">{width} × {height} · {fps} fps</span>
+            <span className="editor-preview-head-side">{previewMode === "render" && renderedVideoUrl ? "Рендер" : "Таймлайн"}</span>
+          </div>
           <div className="editor-preview-wrap">
             <div className="editor-preview-stage" style={{ aspectRatio: `${width} / ${height}` }}>
               {previewVideoUrl ? (
@@ -1313,17 +1355,28 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
           </div>
 
           <div className="editor-player-bar">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => seekTo(0)}>⏮</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => { if (!playing && playhead >= duration - 0.05) seekTo(0); setPlaying((p) => !p); }}>{playing ? "Пауза" : "Играть"}</button>
-            <div className="editor-time">{fmtTime(playhead)} / {fmtTime(duration)}</div>
-            <input className="editor-seek" type="range" min={0} max={duration} step={0.01} value={Math.min(playhead, duration)} onChange={(e) => seekTo(Number(e.target.value))} />
-            <button type="button" className={"btn btn-ghost btn-sm" + (proxyBusy ? " disabled" : "")} disabled={!trackId || proxyBusy || resolvingTrack} onClick={() => void handleBuildProxy()}>{proxyBusy ? "..." : "Proxy 540p"}</button>
-            {renderedVideoUrl && (
-              <button type="button" className={"btn btn-ghost btn-sm" + (previewMode === "render" ? " editor-tab-active" : "")} onClick={() => setPreviewMode((m) => m === "render" ? "timeline" : "render")}>
-                {previewMode === "render" ? "Рендер ✓" : "Показать рендер"}
-              </button>
-            )}
-            {audioUrl && <span className="editor-audio-note" title={audioUrl}>🔊</span>}
+            <div className="editor-timecode" aria-label="Позиция воспроизведения">
+              <span className="editor-timecode-current">{fmtTimecode(playhead, fps)}</span>
+              <span className="editor-timecode-sep">/</span>
+              <span className="editor-timecode-total">{fmtTimecode(duration, fps)}</span>
+            </div>
+            <div className="editor-transport-group" role="group" aria-label="Транспорт">
+              <button type="button" className="editor-transport-btn" title="В начало" aria-label="В начало" onClick={() => seekTo(0)}><IconSkipStart /></button>
+              <button type="button" className="editor-transport-btn" title="Предыдущий кадр" aria-label="Предыдущий кадр" onClick={() => seekTo(playhead - 1 / fps)}><IconStepBack /></button>
+              <button type="button" className="editor-transport-btn editor-transport-play" title={playing ? "Пауза" : "Играть"} aria-label={playing ? "Пауза" : "Играть"} onClick={() => { if (!playing && playhead >= duration - 0.05) seekTo(0); setPlaying((p) => !p); }}>{playing ? <IconPause /> : <IconPlay />}</button>
+              <button type="button" className="editor-transport-btn" title="Следующий кадр" aria-label="Следующий кадр" onClick={() => seekTo(playhead + 1 / fps)}><IconStepForward /></button>
+              <button type="button" className="editor-transport-btn" title="В конец" aria-label="В конец" onClick={() => seekTo(duration)}><IconSkipEnd /></button>
+            </div>
+            <div className="editor-player-extra">
+              <button type="button" className={"btn btn-ghost btn-sm" + (proxyBusy ? " disabled" : "")} disabled={!trackId || proxyBusy || resolvingTrack} onClick={() => void handleBuildProxy()}>{proxyBusy ? "..." : "Proxy 540p"}</button>
+              {renderedVideoUrl && (
+                <button type="button" className={"btn btn-ghost btn-sm" + (previewMode === "render" ? " editor-tab-active" : "")} onClick={() => setPreviewMode((m) => m === "render" ? "timeline" : "render")}>
+                  {previewMode === "render" ? "Рендер ✓" : "Показать рендер"}
+                </button>
+              )}
+              {audioUrl && <span className="editor-audio-note" title={audioUrl}>🔊</span>}
+            </div>
+            <input className="editor-seek" aria-label="Перемотка" type="range" min={0} max={duration} step={0.01} value={Math.min(playhead, duration)} onChange={(e) => seekTo(Number(e.target.value))} />
           </div>
           {proxyNotice && <div className="editor-lrc-notice">{proxyNotice}</div>}
           {proxyError && <div className="editor-lrc-error" role="alert">{proxyError}</div>}
@@ -1545,7 +1598,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       <section className="editor-timeline editor-timeline-capcut" aria-label="Таймлайн">
         <div className="editor-timeline-head">
           <div className="editor-timeline-head-left">
-            <span>Таймлайн</span>
+            <span className="editor-timeline-tab">Таймлайн</span>
             <span className="editor-stage-meta">{segments.length} видео · {events.length} субтитров · {fmtTime(duration)}</span>
           </div>
           <div className="editor-timeline-head-right">
@@ -1622,9 +1675,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   <div className="editor-track-controls" draggable onDragStart={() => { dragTrackRef.current = tr.id; }} onDragEnd={() => { dragTrackRef.current = null; }}>
                     <span className="editor-track-name" title={tr.name} onDoubleClick={() => renameTrack(tr.id)} style={{cursor:'text'}}>{tr.name}</span>
                     <div className="editor-track-btns">
-                      <button type="button" className={"editor-track-btn" + (tr.muted ? " is-off" : "")} title="Mute" onClick={() => toggleMute(tr.id)}>M</button>
-                      <button type="button" className={"editor-track-btn" + (tr.hidden ? " is-off" : "")} title="Hide" onClick={() => toggleHide(tr.id)}>H</button>
-                      <button type="button" className="editor-track-btn" title="Удалить дорожку" onClick={() => void deleteTrack(tr.id)}>×</button>
+                      <button type="button" className={"editor-track-btn" + (tr.hidden ? " is-off" : "")} title={tr.hidden ? "Показать дорожку" : "Скрыть дорожку"} aria-label={tr.hidden ? "Показать дорожку" : "Скрыть дорожку"} aria-pressed={tr.hidden} onClick={() => toggleHide(tr.id)}>{tr.hidden ? <IconEyeOff /> : <IconEye />}</button>
+                      <button type="button" className={"editor-track-btn" + (tr.muted ? " is-off" : "")} title={tr.muted ? "Включить звук" : "Заглушить дорожку"} aria-label={tr.muted ? "Включить звук" : "Заглушить дорожку"} aria-pressed={tr.muted} onClick={() => toggleMute(tr.id)}>{tr.muted ? <IconVolumeOff /> : <IconVolume />}</button>
+                      <button type="button" className="editor-track-btn" title="Удалить дорожку" aria-label="Удалить дорожку" onClick={() => void deleteTrack(tr.id)}><IconTrash /></button>
                     </div>
                   </div>
                   <div
