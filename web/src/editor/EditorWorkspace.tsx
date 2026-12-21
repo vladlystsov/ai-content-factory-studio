@@ -1717,6 +1717,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       </div>
 
       <section className="editor-timeline editor-timeline-capcut" aria-label="Таймлайн">
+        <div className="editor-timeline-tabs" role="tablist" aria-label="Вкладки таймлайна">
+          <button type="button" role="tab" aria-selected="true" className="editor-timeline-tab is-active">
+            <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M3 9h14M7.5 9v6M12.5 9v6" fill="none" stroke="currentColor" strokeWidth="1.2"/></svg>
+            Core
+          </button>
+          <button type="button" className="editor-timeline-add" title="Добавить дорожку" aria-label="Добавить дорожку" onClick={() => void addTrack()}>+</button>
+        </div>
         <div className="editor-timeline-head">
           <div className="editor-timeline-head-left">
             <span className="editor-timeline-tab">Таймлайн</span>

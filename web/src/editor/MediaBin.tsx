@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createTrack, listAssets, type AssetItem, type ProjectManifest } from "../api";
 import type { EditorDataSource } from "./adapter/editorDataSource";
 import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
@@ -221,30 +221,33 @@ export function MediaBin({
   const families = Array.from(new Set(fonts.map((font) => font.family)));
   const analyzedCount = footage.filter((item) => item.analyzed).length;
   const shownError = actionError ?? error;
-  const categories: Array<{ id: typeof category; label: string }> = [
-    { id: "video", label: "Футажи" },
-    { id: "audio", label: "Аудио" },
-    { id: "subtitles", label: "Субтитры" },
-    { id: "effects", label: "Эффекты" },
-    { id: "fonts", label: "Шрифты" },
+  const categories: Array<{ id: typeof category; label: string; icon: ReactNode }> = [
+    { id: "video", label: "Медиа", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M8 8.2v3.6l3.2-1.8z" fill="currentColor"/></svg>) },
+    { id: "audio", label: "Аудио", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8.5 14.2V5.8l7-1.4v8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><circle cx="6.4" cy="14.4" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.5"/><circle cx="13.4" cy="12.6" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>) },
+    { id: "subtitles", label: "Текст", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5.5h10M10 5.5v9.5M7.5 15h5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>) },
+    { id: "effects", label: "Эффекты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 3.5l1.4 3.9 3.9 1.4-3.9 1.4L10 14.1l-1.4-3.9-3.9-1.4 3.9-1.4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>) },
+    { id: "fonts", label: "Шрифты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 15.5 8.4 5h1.2L14 15.5M6.2 12h5.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="M14.8 15.5 16.8 10l2 5.5M15.4 13.8h2.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>) },
   ];
 
   return (
-    <aside className="editor-media" aria-label="Медиа">
+    <div className="editor-media" aria-label="Медиа">
       <div className="editor-panel-head editor-panel-head-row">
         <span>Медиа</span>
         {dataSource.mock && <span className="editor-badge editor-badge-demo">demo</span>}
       </div>
 
-      <div className="editor-media-cats">
+      <div className="editor-media-cats" role="tablist" aria-label="Разделы медиа">
         {categories.map((c) => (
           <button
             key={c.id}
             type="button"
+            role="tab"
+            aria-selected={category === c.id}
             className={"editor-cat-btn" + (category === c.id ? " is-active" : "")}
             onClick={() => setCategory(c.id)}
           >
-            {c.label}
+            <span className="editor-cat-icon">{c.icon}</span>
+            <span className="editor-cat-label">{c.label}</span>
           </button>
         ))}
       </div>
@@ -472,6 +475,6 @@ export function MediaBin({
           </div>
         </div>
       )}
-    </aside>
+    </div>
   );
 }
