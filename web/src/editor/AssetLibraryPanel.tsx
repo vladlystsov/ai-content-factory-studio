@@ -155,8 +155,8 @@ export function AssetLibraryPanel({
 
       {catalog && !catalog.configured && (
         <div className="editor-placeholder-muted" style={{ fontSize: 11 }}>
-          Библиотека не подключена. Укажите ACF_ASSET_MANIFEST_URL в .env — манифест и файлы будут
-          скачиваться в workspace/cache/assets по кнопке с проверкой SHA-256.
+          Библиотека ассетов (manifest) не подключена. Это отдельный каталог по ACF_ASSET_MANIFEST_URL.
+          Для Freesound/Jamendo используйте поиск выше (нужны API ключи в .env и перезапуск backend).
         </div>
       )}
 

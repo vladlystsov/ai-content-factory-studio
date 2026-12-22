@@ -354,6 +354,39 @@ export function MediaBin({
               </div>
             </div>
           )}
+          <div className="editor-import-box">
+            <div className="editor-section-title">Поиск внешнего аудио (Freesound / Jamendo)</div>
+            <div className="editor-import-row">
+              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: whoosh, ambient, piano)" />
+              <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
+                <option value="freesound">Freesound (SFX)</option>
+                <option value="jamendo">Jamendo (Music)</option>
+                <option value="wikimedia">Wikimedia</option>
+              </select>
+              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
+            </div>
+            <div className="editor-lib-grid">
+              {libItems.filter((i) => i.kind === "audio" || libProvider === "freesound" || libProvider === "jamendo").map((item) => (
+                <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
+                  const url = item.preview_url || item.source_url || "";
+                  e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
+                  e.dataTransfer.effectAllowed = "copy";
+                }} title={item.title}>
+                  <div className="editor-lib-thumb">
+                    {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback" />}
+                  </div>
+                  <div className="editor-lib-meta">
+                    <div className="editor-lib-title">{item.title}</div>
+                    <div className="editor-lib-sub">{item.provider}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}s` : ""}</div>
+                  </div>
+                  <button type="button" className="editor-chip-btn" disabled={importingUrl} onClick={() => void importLibraryItem(item)}>Импорт</button>
+                </div>
+              ))}
+            </div>
+            <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
+              Для Freesound нужен ACF_FREESOUND_API_KEY, для Jamendo — ACF_JAMENDO_CLIENT_ID. Wikimedia работает без ключа. После изменения .env перезапустите backend.
+            </div>
+          </div>
 <AssetLibraryPanel
             projectId={projectId}
             categories={AUDIO_LIBRARY_CATEGORIES}
