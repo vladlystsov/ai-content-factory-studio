@@ -152,23 +152,27 @@ export function MediaBin({
     }
   }
 
-  async function handleLibrarySearch(): Promise<void> {
-    const q = libQuery.trim();
+  async function handleLibrarySearch(override?: { q?: string; provider?: "wikimedia"|"freesound"|"jamendo"; kind?: "video"|"image" }): Promise<void> {
+    const q = (override?.q ?? libQuery).trim();
+    const provider = override?.provider ?? libProvider;
+    const kind = override?.kind ?? libKind;
     if (!q || libLoading) return;
+    if (override?.q) setLibQuery(override.q);
+    if (override?.provider) setLibProvider(override.provider);
     setLibLoading(true); setActionError(null);
     try {
-      if (libProvider === "freesound") {
+      if (provider === "freesound") {
         const r = await searchFreesound(q, 18, libLicense);
         setLibItems(r.items ?? []);
         if (r.error) setActionError(r.error);
         else if ((r.items ?? []).length === 0) setNotice("Ничего не найдено.");
-      } else if (libProvider === "jamendo") {
+      } else if (provider === "jamendo") {
         const r = await searchJamendo(q, 18);
         setLibItems(r.items ?? []);
         if (r.error) setActionError(r.error);
         else if ((r.items ?? []).length === 0) setNotice("Ничего не найдено.");
       } else {
-        const items = await searchWikimedia(q, libKind, 18);
+        const items = await searchWikimedia(q, kind, 18);
         setLibItems(items);
         if (items.length === 0) setNotice("Ничего не найдено. Попробуйте другой запрос.");
       }
@@ -474,9 +478,19 @@ export function MediaBin({
                 <audio controls autoPlay src={previewUrl} style={{width:"100%", height:28}} onEnded={() => setPreviewUrl(null)} />
               </div>
             )}
-            {manifest.track?.mood && libItems.length === 0 && (
-              <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>
-                Под настроение трека ({manifest.track.mood}): попробуйте {manifest.track.mood === "calm" ? '"ambient calm piano"' : manifest.track.mood === "energetic" ? '"energetic beat drums"' : manifest.track.mood === "dark" ? '"dark cinematic drone"' : '"cinematic ambient"'}
+            {manifest.track?.mood && (
+              <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8, display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
+                <span>Настроение: <strong>{manifest.track.mood}</strong></span>
+                <button type="button" className="editor-chip-btn" onClick={() => {
+                  const mood = (manifest.track?.mood || "").toLowerCase();
+                  const q = mood === "calm" ? "ambient calm" : mood === "energetic" ? "upbeat energetic" : mood === "dark" ? "dark cinematic" : mood === "sad" || mood === "melancholic" ? "sad emotional piano" : mood === "happy" ? "happy upbeat" : "cinematic ambient";
+                  void handleLibrarySearch({ q, provider: "jamendo" });
+                }}>Подобрать музыку</button>
+                <button type="button" className="editor-chip-btn" onClick={() => {
+                  const mood = (manifest.track?.mood || "").toLowerCase();
+                  const q = mood === "calm" ? "soft wind" : mood === "energetic" ? "impact whoosh" : mood === "dark" ? "drone suspense" : "cinematic whoosh";
+                  void handleLibrarySearch({ q, provider: "freesound" });
+                }}>Подобрать SFX</button>
               </div>
             )}
             <div className="editor-lib-grid">
