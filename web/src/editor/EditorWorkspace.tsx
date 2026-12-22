@@ -736,8 +736,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       return;
     }
     if (!currentSegment) return;
+    if (v.seeking || v.readyState < 2) return;
     const local = (v.currentTime || 0) - (currentSegment.in ?? 0);
+    // Ignore stale 0/currentTime right after source switch before we seek to in-point.
+    if (local < -0.25) return;
     const abs = currentSegment.timeline_start + Math.max(0, local);
+    // Avoid visible backward jump during segment transitions.
+    if (playing && abs < playheadRef.current - 0.35) return;
     if (abs >= currentSegment.timeline_end - 0.05) {
       const nextSeg = segments.find((s) => s.timeline_start >= currentSegment.timeline_end - 0.02);
       if (nextSeg) { commitPlayhead(nextSeg.timeline_start + 0.01, true); return; }
