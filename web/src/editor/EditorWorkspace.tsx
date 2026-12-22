@@ -373,12 +373,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       .then((result) => {
         if (cancelled) return;
         const fallback = result.tracks[result.tracks.length - 1]?.id ?? null;
-        setTrackId(result.active_track_id ?? fallback);
+        setTrackId((prev) => (prev && result.tracks.some((t) => t.id === prev)) ? prev : (result.active_track_id ?? fallback));
       })
-      .catch(() => { if (!cancelled) setTrackId(null); })
+      .catch(() => { if (!cancelled) setTrackId((prev) => prev); })
       .finally(() => { if (!cancelled) setResolvingTrack(false); });
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, refreshKey, manifest.track?.asset_id, manifest.track?.title]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1019,25 +1019,45 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         refresh();
         onChanged?.();
       } else if (payload.kind === "audio" && payload.assetId) {
-        const dstMatch = trackLaneId.match(/^atrack-(\d+)$/);
-        const dstAi = dstMatch ? parseInt(dstMatch[1], 10) : -1;
-        if (dstAi > 0 && bundleRef.current?.edl && trackId) {
-          const edl = bundleRef.current.edl;
-          const nextAudio = [...(edl.audio_tracks ?? [])];
-          const item = { asset_id: payload.assetId, in: 0, out: Math.max(0.2, duration), timeline_start: 0, timeline_end: Math.max(0.2, duration), fade_in: 0, fade_out: 0, loudness_lufs: -14 };
-          const idx = dstAi - 1;
-          if (idx < nextAudio.length) nextAudio[idx] = item; else nextAudio.push(item);
-          const next = { ...(bundleRef.current ?? bundle)!, edl: { ...edl, audio_tracks: nextAudio } };
-          setBundle(next); bundleRef.current = next;
-          try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио добавлено на дополнительную аудио-дорожку EDL."); onChanged?.(); }
-          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
-          return;
+        const current = bundleRef.current ?? bundle;
+        if (current?.edl && trackId) {
+          const edl = current.edl;
+          const dstMatch = trackLaneId.match(/^atrack-(\d+)$/);
+          const isMainLane = trackLaneId === "atrack-main" || trackLaneId === "t-audio";
+          const dstAi = dstMatch ? parseInt(dstMatch[1], 10) : -1;
+          if (isMainLane || (!dstMatch && !trackLaneId.startsWith("atrack-"))) {
+            const prev = edl.audio as any;
+            const nextAudio = {
+              ...prev,
+              asset_id: payload.assetId,
+              in: 0,
+              out: Math.max(0.2, prev?.out ?? duration),
+              timeline_start: 0,
+              timeline_end: Math.max(0.2, prev?.timeline_end ?? prev?.out ?? duration),
+            };
+            const next = { ...current, edl: { ...edl, audio: nextAudio } };
+            setBundle(next); bundleRef.current = next;
+            try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice(`Аудио добавлено на основную дорожку: ${payload.name ?? payload.assetId}`); onChanged?.(); refresh(); }
+            catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+            return;
+          }
+          if (dstAi > 0) {
+            const nextAudioTracks = [...(edl.audio_tracks ?? [])];
+            const item = { asset_id: payload.assetId, in: 0, out: Math.max(0.2, duration), timeline_start: 0, timeline_end: Math.max(0.2, duration), fade_in: 0, fade_out: 0, loudness_lufs: -14, volume: 1 };
+            const idx = dstAi - 1;
+            if (idx < nextAudioTracks.length) nextAudioTracks[idx] = item; else nextAudioTracks.push(item);
+            const next = { ...current, edl: { ...edl, audio_tracks: nextAudioTracks } };
+            setBundle(next); bundleRef.current = next;
+            try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио добавлено на дополнительную аудио-дорожку EDL."); onChanged?.(); refresh(); }
+            catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+            return;
+          }
         }
-        setDropNotice(`Устанавливаем аудио «${payload.name ?? payload.assetId}» как активный трек...`);
+        setDropNotice(`Использование аудио «${payload.name ?? payload.assetId}» как главный трек...`);
         const created = await createTrack(projectId, { asset_id: payload.assetId });
         if (created.manifest) onManifest(created.manifest);
         setTrackId(created.track.id);
-        setDropNotice(`Активный трек обновлён: ${created.track.title || payload.name || "audio"}`);
+        setDropNotice(`Аудио-трек обновлён: ${created.track.title || payload.name || "audio"}`);
         refresh();
         onChanged?.();
       } else {

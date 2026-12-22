@@ -266,21 +266,24 @@ export function MediaBin({
         {dataSource.mock && <span className="editor-badge editor-badge-demo">demo</span>}
       </div>
 
-      <div className="editor-media-cats" role="tablist" aria-label="Разделы медиа">
-        {categories.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="tab"
-            aria-selected={category === c.id}
-            className={"editor-cat-btn" + (category === c.id ? " is-active" : "")}
-            onClick={() => setCategory(c.id)}
-          >
-            <span className="editor-cat-icon">{c.icon}</span>
-            <span className="editor-cat-label">{c.label}</span>
-          </button>
-        ))}
-      </div>
+      <div className="editor-media-layout">
+        <div className="editor-media-rail" role="tablist" aria-label="Категории медиа" aria-orientation="vertical">
+          {categories.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={category === c.id}
+              className={"editor-cat-btn editor-cat-rail-btn" + (category === c.id ? " is-active" : "")}
+              onClick={() => setCategory(c.id)}
+              title={c.label}
+            >
+              <span className="editor-cat-icon">{c.icon}</span>
+              <span className="editor-cat-label">{c.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="editor-media-content">
 
       {category === "audio" && (
         <div className="editor-section">
@@ -521,6 +524,8 @@ export function MediaBin({
           </div>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }
