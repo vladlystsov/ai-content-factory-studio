@@ -168,6 +168,10 @@ def effective_settings(settings: Settings) -> dict[str, Any]:
             "genre_classifier": settings.genre_classifier,
             "llm_provider": settings.llm_provider,
             "content_language": settings.content_language,
+            "freesound_configured": bool(settings.freesound_api_key),
+            "jamendo_configured": bool(settings.jamendo_client_id),
+            "google_fonts_configured": bool(settings.google_fonts_api_key),
+            "comfyui_configured": bool(settings.comfyui_base_url),
         },
         "settings_file": str(settings_file(settings)),
     }

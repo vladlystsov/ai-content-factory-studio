@@ -115,6 +115,12 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = Field(default=None, validation_alias=_env("TELEGRAM_BOT_TOKEN"))
     telegram_chat_id: str | None = Field(default=None, validation_alias=_env("TELEGRAM_CHAT_ID"))
 
+    # Media/library integrations (optional)
+    freesound_api_key: str | None = Field(default=None, validation_alias=_env("FREESOUND_API_KEY"))
+    jamendo_client_id: str | None = Field(default=None, validation_alias=_env("JAMENDO_CLIENT_ID"))
+    google_fonts_api_key: str | None = Field(default=None, validation_alias=_env("GOOGLE_FONTS_API_KEY"))
+    comfyui_base_url: str | None = Field(default=None, validation_alias=_env("COMFYUI_BASE_URL"))
+
     # M6 packaging / onboarding
     content_language: Literal["auto", "ru", "en"] = Field(
         default="auto", validation_alias=_env("CONTENT_LANGUAGE")
@@ -133,6 +139,10 @@ class Settings(BaseSettings):
         "telegram_bot_token",
         "telegram_chat_id",
         "asset_manifest_url",
+        "freesound_api_key",
+        "jamendo_client_id",
+        "google_fonts_api_key",
+        "comfyui_base_url",
         mode="before",
     )
     @classmethod

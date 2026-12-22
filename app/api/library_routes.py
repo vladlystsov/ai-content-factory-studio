@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
 
-from app.api.deps import AuthDep, LibraryServiceDep
+from app.api.deps import AuthDep, LibraryServiceDep, SettingsDep
 from app.assets.library import LibraryError
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -102,6 +102,91 @@ def wikimedia_search(
     # stable order
     items.sort(key=lambda x: x.get("title", ""))
     return {"items": items, "provider": "wikimedia", "q": q, "kind": kind}
+
+@router.get("/freesound/search")
+def freesound_search(
+    _auth: AuthDep,
+    settings: SettingsDep,
+    q: str = Query(min_length=2, max_length=120),
+    limit: int = Query(default=20, ge=1, le=40),
+) -> dict[str, Any]:
+    """Search Freesound SFX/music (requires ACF_FREESOUND_API_KEY)."""
+    key = (settings.freesound_api_key or "").strip()
+    if not key:
+        return {"items": [], "provider": "freesound", "q": q, "error": "Freesound API key is not configured (ACF_FREESOUND_API_KEY)."}
+    url = (
+        "https://freesound.org/apiv2/search/text/?"
+        f"query={quote_plus(q)}&page_size={limit}"
+        "&fields=id,name,previews,license,username,duration,tags,download,url"
+        f"&token={quote_plus(key)}"
+    )
+    try:
+        data = _fetch_json(url)
+    except Exception as exc:
+        return {"items": [], "provider": "freesound", "q": q, "error": f"Не удалось запросить Freesound: {exc}"}
+    items: list[dict[str, Any]] = []
+    for r in (data.get("results") or []):
+        if not isinstance(r, dict):
+            continue
+        previews = r.get("previews") if isinstance(r.get("previews"), dict) else {}
+        preview = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3") or previews.get("preview-hq-ogg")
+        items.append({
+            "id": str(r.get("id")),
+            "provider": "freesound",
+            "kind": "audio",
+            "title": r.get("name") or f"freesound-{r.get('id')}",
+            "thumb_url": None,
+            "preview_url": preview,
+            "source_url": r.get("url") or f"https://freesound.org/people/{r.get('username','')}/sounds/{r.get('id')}/",
+            "mime": "audio/mpeg" if preview else None,
+            "duration_sec": r.get("duration") if isinstance(r.get("duration"), (int, float)) else None,
+            "license": r.get("license"),
+            "author": r.get("username"),
+            "tags": r.get("tags") if isinstance(r.get("tags"), list) else [],
+        })
+    return {"items": items, "provider": "freesound", "q": q}
+
+
+@router.get("/jamendo/search")
+def jamendo_search(
+    _auth: AuthDep,
+    settings: SettingsDep,
+    q: str = Query(min_length=2, max_length=120),
+    limit: int = Query(default=20, ge=1, le=40),
+) -> dict[str, Any]:
+    """Search Jamendo music tracks (requires ACF_JAMENDO_CLIENT_ID)."""
+    client_id = (settings.jamendo_client_id or "").strip()
+    if not client_id:
+        return {"items": [], "provider": "jamendo", "q": q, "error": "Jamendo client_id is not configured (ACF_JAMENDO_CLIENT_ID)."}
+    url = (
+        "https://api.jamendo.com/v3.0/tracks/?format=json"
+        f"&limit={limit}&search={quote_plus(q)}&client_id={quote_plus(client_id)}"
+        "&audioformat=mp32&imagesize=200&include=musicinfo"
+    )
+    try:
+        data = _fetch_json(url)
+    except Exception as exc:
+        return {"items": [], "provider": "jamendo", "q": q, "error": f"Не удалось запросить Jamendo: {exc}"}
+    items: list[dict[str, Any]] = []
+    for r in (data.get("results") or []):
+        if not isinstance(r, dict):
+            continue
+        items.append({
+            "id": str(r.get("id")),
+            "provider": "jamendo",
+            "kind": "audio",
+            "title": r.get("name") or f"jamendo-{r.get('id')}",
+            "thumb_url": r.get("album_image") or r.get("image"),
+            "preview_url": r.get("audio") or r.get("audiodownload"),
+            "source_url": r.get("shareurl") or r.get("shorturl"),
+            "mime": "audio/mpeg",
+            "duration_sec": r.get("duration") if isinstance(r.get("duration"), (int, float)) else None,
+            "license": r.get("license_ccurl"),
+            "author": r.get("artist_name"),
+            "tags": [],
+        })
+    return {"items": items, "provider": "jamendo", "q": q}
+
 
 
 CURATED_FONTS = [
