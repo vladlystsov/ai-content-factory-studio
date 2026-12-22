@@ -2620,3 +2620,15 @@
 .editor-recent-name { margin-top: 3px; font-size: 9px; color: #d7dbe1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .editor-recent-meta { font-size: 8px; color: #8e949d; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .editor-recent-card:hover .editor-recent-thumb { border-color: #5a6575; }
+
+/* Compact library cards */
+.editor-lib-card { position: relative; min-width: 0; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; background: #1d2025; overflow: hidden; }
+.editor-lib-thumb { width: 100%; aspect-ratio: 1/1; background: #2a2d33; overflow: hidden; position: relative; display:flex; align-items:center; justify-content:center; }
+.editor-lib-thumb img { width:100%; height:100%; object-fit: cover; display:block; }
+.editor-lib-meta { padding: 4px 6px 24px; min-width:0; }
+.editor-lib-title { font-size: 9px; color:#e3e6ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-lib-sub { font-size: 8px; color:#8d939c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top:2px; }
+.editor-lib-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:28px; height:28px; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:rgba(0,0,0,0.45); color:#fff; cursor:pointer; font-size:12px; line-height:1; display:flex; align-items:center; justify-content:center; }
+.editor-lib-play:hover { background: rgba(0,0,0,0.7); }
+.editor-lib-add { position:absolute; right:4px; bottom:4px; width:20px; height:20px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:#2f6feb; color:#fff; cursor:pointer; font-size:14px; line-height:18px; padding:0; }
+.editor-lib-add:disabled { opacity:.5; cursor:default; }

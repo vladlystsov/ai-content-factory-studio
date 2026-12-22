@@ -42,9 +42,9 @@ def _media_type_for(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
-def _fetch_json(url: str) -> dict[str, Any]:
+def _fetch_json(url: str, timeout: int = 30) -> dict[str, Any]:
     req = Request(url, headers={"User-Agent": "acf-studio/1.0 (library search)"})
-    with urlopen(req, timeout=20) as resp:  # noqa: S310 - fixed host
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed host
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -55,18 +55,17 @@ def wikimedia_search(
     limit: int = Query(default=20, ge=1, le=40),
 ) -> dict[str, Any]:
     """Search Wikimedia Commons media files (no API key)."""
-    # filetype filter via search keyword; namespace 6 is File:
-    query = f"{q} filetype:{'video' if kind == 'video' else 'bitmap'}"
+    # Don't use filetype: in gsrsearch (unreliable). Search by text then filter by mime/mediatype.
     url = (
         "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
-        f"&gsrsearch={quote_plus(query)}&gsrnamespace=6&gsrlimit={limit}"
-        "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype"
+        f"&gsrsearch={quote_plus(q)}&gsrnamespace=6&gsrlimit={max(limit, 20)}"
+        "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype|duration"
         "&iiurlwidth=640&format=json&origin=*"
     )
     try:
-        data = _fetch_json(url)
+        data = _fetch_json(url, timeout=25)
     except Exception as exc:
-        return {"items": [], "error": f"Не удалось запросить Wikimedia Commons: {exc}"}
+        return {"items": [], "provider": "wikimedia", "q": q, "kind": kind, "error": f"Не удалось запросить Wikimedia Commons: {exc}"}
 
     pages = ((data.get("query") or {}).get("pages") or {})
     items: list[dict[str, Any]] = []
@@ -76,13 +75,17 @@ def wikimedia_search(
             continue
         info = infos[0]
         mime = (info.get("mime") or "").lower()
-        if kind == "video" and not mime.startswith("video/") and info.get("mediatype") != "VIDEO":
-            continue
-        if kind == "image" and not mime.startswith("image/"):
-            continue
+        mediatype = str(info.get("mediatype") or "").upper()
+        if kind == "video":
+            if not (mime.startswith("video/") or mediatype == "VIDEO"):
+                continue
+        else:
+            if not (mime.startswith("image/") or mediatype in {"BITMAP", "DRAWING"}):
+                continue
         extmeta = info.get("extmetadata") or {}
         license_name = ((extmeta.get("LicenseShortName") or {}).get("value") or "").strip()
         title = (page.get("title") or "").replace("File:", "")
+        duration = info.get("duration")
         items.append(
             {
                 "id": str(page.get("pageid")),
@@ -95,11 +98,12 @@ def wikimedia_search(
                 "mime": mime,
                 "width": info.get("width"),
                 "height": info.get("height"),
-                "duration_sec": (info.get("duration") if isinstance(info.get("duration"), (int, float)) else None),
+                "duration_sec": (duration if isinstance(duration, (int, float)) else None),
                 "license": license_name,
             }
         )
-    # stable order
+        if len(items) >= limit:
+            break
     items.sort(key=lambda x: x.get("title", ""))
     return {"items": items, "provider": "wikimedia", "q": q, "kind": kind}
 
@@ -109,19 +113,28 @@ def freesound_search(
     settings: SettingsDep,
     q: str = Query(min_length=2, max_length=120),
     limit: int = Query(default=20, ge=1, le=40),
+    license: str = Query(default="any", pattern="^(any|cc0|cc-by|cc-by-nc)$"),
 ) -> dict[str, Any]:
     """Search Freesound SFX/music (requires ACF_FREESOUND_API_KEY)."""
     key = (settings.freesound_api_key or "").strip()
     if not key:
         return {"items": [], "provider": "freesound", "q": q, "error": "Freesound API key is not configured (ACF_FREESOUND_API_KEY)."}
+    filter_map = {
+        "cc0": 'license:"Creative Commons 0"',
+        "cc-by": 'license:"Attribution"',
+        "cc-by-nc": 'license:"Attribution Noncommercial"',
+    }
+    flt = filter_map.get(license)
     url = (
         "https://freesound.org/apiv2/search/text/?"
         f"query={quote_plus(q)}&page_size={limit}"
         "&fields=id,name,previews,license,username,duration,tags,download,url"
         f"&token={quote_plus(key)}"
     )
+    if flt:
+        url += f"&filter={quote_plus(flt)}"
     try:
-        data = _fetch_json(url)
+        data = _fetch_json(url, timeout=30)
     except Exception as exc:
         return {"items": [], "provider": "freesound", "q": q, "error": f"Не удалось запросить Freesound: {exc}"}
     items: list[dict[str, Any]] = []
@@ -161,10 +174,10 @@ def jamendo_search(
     url = (
         "https://api.jamendo.com/v3.0/tracks/?format=json"
         f"&limit={limit}&search={quote_plus(q)}&client_id={quote_plus(client_id)}"
-        "&audioformat=mp32&imagesize=200&include=musicinfo"
+        "&audioformat=mp32&imagesize=200&include=musicinfo&fullcount=true"
     )
     try:
-        data = _fetch_json(url)
+        data = _fetch_json(url, timeout=35)
     except Exception as exc:
         return {"items": [], "provider": "jamendo", "q": q, "error": f"Не удалось запросить Jamendo: {exc}"}
     items: list[dict[str, Any]] = []

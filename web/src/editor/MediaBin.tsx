@@ -76,8 +76,13 @@ export function MediaBin({
   const [libQuery, setLibQuery] = useState("nature vertical");
   const [libKind, setLibKind] = useState<"video" | "image">("video");
   const [libProvider, setLibProvider] = useState<"wikimedia" | "freesound" | "jamendo">("wikimedia");
+  const [libLicense, setLibLicense] = useState<"any"|"cc0"|"cc-by"|"cc-by-nc">("any");
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libLoading, setLibLoading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [recentLib, setRecentLib] = useState<LibraryItem[]>(() => {
+    try { const raw = localStorage.getItem(`acf_recent_lib_${projectId}`); const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.slice(0,12) : []; } catch { return []; }
+  });
   const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
   const [fontBusy, setFontBusy] = useState<string | null>(null);
   const [audioAssets, setAudioAssets] = useState<AssetItem[]>([]);
@@ -153,7 +158,7 @@ export function MediaBin({
     setLibLoading(true); setActionError(null);
     try {
       if (libProvider === "freesound") {
-        const r = await searchFreesound(q, 18);
+        const r = await searchFreesound(q, 18, libLicense);
         setLibItems(r.items ?? []);
         if (r.error) setActionError(r.error);
         else if ((r.items ?? []).length === 0) setNotice("Ничего не найдено.");
@@ -174,6 +179,14 @@ export function MediaBin({
     }
   }
 
+  function rememberRecentLib(item: LibraryItem): void {
+    setRecentLib((prev) => {
+      const next = [item, ...prev.filter((x) => !(x.provider === item.provider && x.id === item.id))].slice(0, 12);
+      try { localStorage.setItem(`acf_recent_lib_${projectId}`, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+
   async function importLibraryItem(item: LibraryItem): Promise<void> {
     if (!item.preview_url && !item.source_url) return;
     setImportingUrl(true); setActionError(null); setNotice(null);
@@ -181,6 +194,7 @@ export function MediaBin({
       const url = item.preview_url || item.source_url || "";
       const result = await importAssetFromUrl(projectId, { url, kind: item.kind, filename: item.title });
       if (result.manifest) onManifest(result.manifest);
+      rememberRecentLib(item);
       setNotice(`Импортировано: ${item.title}`);
       onChanged?.();
       onRefresh();
@@ -379,12 +393,86 @@ export function MediaBin({
                     <div className="editor-lib-title">{item.title}</div>
                     <div className="editor-lib-sub">{item.provider}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}s` : ""}</div>
                   </div>
-                  <button type="button" className="editor-chip-btn" disabled={importingUrl} onClick={() => void importLibraryItem(item)}>Импорт</button>
+                  <button type="button" className="editor-lib-add" disabled={importingUrl} onClick={() => void importLibraryItem(item)} title="Импортировать в проект">+</button>
                 </div>
               ))}
             </div>
             <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
               Для Freesound нужен ACF_FREESOUND_API_KEY, для Jamendo — ACF_JAMENDO_CLIENT_ID. Wikimedia работает без ключа. После изменения .env перезапустите backend.
+            </div>
+          </div>
+          <div className="editor-import-box">
+            <div className="editor-section-title">Внешнее аудио (Freesound / Jamendo / Wikimedia)</div>
+            <div className="editor-import-row">
+              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (whoosh, ambient, piano...)" />
+              <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
+                <option value="freesound">Freesound (SFX)</option>
+                <option value="jamendo">Jamendo (Music)</option>
+                <option value="wikimedia">Wikimedia</option>
+              </select>
+              {libProvider === "freesound" && (
+                <select value={libLicense} onChange={(e) => setLibLicense(e.target.value as any)}>
+                  <option value="any">Любая лицензия</option>
+                  <option value="cc0">CC0</option>
+                  <option value="cc-by">CC-BY</option>
+                  <option value="cc-by-nc">CC-BY-NC</option>
+                </select>
+              )}
+              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
+            </div>
+            {previewUrl && (
+              <div style={{marginBottom:8}}>
+                <audio controls autoPlay src={previewUrl} style={{width:"100%", height:28}} onEnded={() => setPreviewUrl(null)} />
+              </div>
+            )}
+            {manifest.track?.mood && libItems.length === 0 && (
+              <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>
+                Под настроение трека ({manifest.track.mood}): попробуйте {manifest.track.mood === "calm" ? '"ambient calm piano"' : manifest.track.mood === "energetic" ? '"energetic beat drums"' : manifest.track.mood === "dark" ? '"dark cinematic drone"' : '"cinematic ambient"'}
+              </div>
+            )}
+            <div className="editor-lib-grid">
+              {libItems.filter((i) => i.kind === "audio" || libProvider === "freesound" || libProvider === "jamendo").map((item) => (
+                <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
+                  const url = item.preview_url || item.source_url || "";
+                  e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
+                  e.dataTransfer.effectAllowed = "copy";
+                  rememberRecentLib(item);
+                }} title={item.title}>
+                  <div className="editor-lib-thumb" style={{position:"relative"}}>
+                    {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback">{item.kind === "audio" ? "♪" : "▣"}</div>}
+                    {item.preview_url && (
+                      <button type="button" className="editor-lib-play" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setPreviewUrl((cur) => cur === item.preview_url ? null : (item.preview_url || null)); }} aria-label="Предпросмотр">{previewUrl === item.preview_url ? "■" : "▶"}</button>
+                    )}
+                  </div>
+                  <div className="editor-lib-meta">
+                    <div className="editor-lib-title">{item.title}</div>
+                    <div className="editor-lib-sub">{item.provider}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}s` : ""}</div>
+                  </div>
+                  <button type="button" className="editor-lib-add" disabled={importingUrl} onClick={() => void importLibraryItem(item)} title="Импортировать в проект">+</button>
+                </div>
+              ))}
+            </div>
+            {recentLib.length > 0 && (
+              <div style={{marginTop:10}}>
+                <div className="editor-section-title">Недавно использованные (внешние)</div>
+                <div className="editor-lib-grid">
+                  {recentLib.slice(0, 6).map((item) => (
+                    <div key={`recent-${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
+                      const url = item.preview_url || item.source_url || "";
+                      e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
+                      e.dataTransfer.effectAllowed = "copy";
+                    }} title={item.title}>
+                      <div className="editor-lib-thumb" style={{position:"relative"}}>
+                        {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback">{item.kind === "audio" ? "♪" : "▣"}</div>}
+                      </div>
+                      <div className="editor-lib-meta"><div className="editor-lib-title">{item.title}</div><div className="editor-lib-sub">{item.provider}</div></div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
+              Freesound: нужен ACF_FREESOUND_API_KEY. Jamendo: ACF_JAMENDO_CLIENT_ID. Wikimedia — без ключа. После изменения .env перезапустите backend.
             </div>
           </div>
 <AssetLibraryPanel
@@ -451,6 +539,14 @@ export function MediaBin({
                 <option value="freesound">Freesound (SFX)</option>
                 <option value="jamendo">Jamendo (Music)</option>
               </select>
+              {libProvider === "freesound" && (
+                <select value={libLicense} onChange={(e) => setLibLicense(e.target.value as any)}>
+                  <option value="any">Любая лицензия</option>
+                  <option value="cc0">CC0</option>
+                  <option value="cc-by">CC-BY</option>
+                  <option value="cc-by-nc">CC-BY-NC</option>
+                </select>
+              )}
               {libProvider === "wikimedia" && (
                 <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
                   <option value="video">Видео</option>
@@ -459,6 +555,11 @@ export function MediaBin({
               )}
               <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
             </div>
+            {previewUrl && (
+              <div style={{marginBottom:8}}>
+                <audio controls autoPlay src={previewUrl} style={{width:"100%", height:28}} onEnded={() => setPreviewUrl(null)} />
+              </div>
+            )}
             <div className="editor-lib-grid">
               {libItems.map((item) => (
                 <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
@@ -473,7 +574,7 @@ export function MediaBin({
                     <div className="editor-lib-title">{item.title}</div>
                     <div className="editor-lib-sub">{item.license || item.kind}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}с` : ""}</div>
                   </div>
-                  <button type="button" className="editor-chip-btn" disabled={importingUrl} onClick={() => void importLibraryItem(item)}>В проект</button>
+                  <button type="button" className="editor-lib-add" disabled={importingUrl} onClick={() => void importLibraryItem(item)} title="Импортировать в проект">+</button>
                 </div>
               ))}
             </div>
