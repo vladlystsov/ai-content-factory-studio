@@ -83,6 +83,23 @@ export function MediaBin({
   const [recentLib, setRecentLib] = useState<LibraryItem[]>(() => {
     try { const raw = localStorage.getItem(`acf_recent_lib_${projectId}`); const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.slice(0,12) : []; } catch { return []; }
   });
+
+  const autoMoodKeyRef = useRef<string>("");
+  useEffect(() => {
+    const mood = (manifest.track?.mood || "").toLowerCase().trim();
+    if (!mood) return;
+    if (category !== "audio" && category !== "video") return;
+    const key = `${projectId}|${category}|${mood}`;
+    if (autoMoodKeyRef.current === key) return;
+    if (libItems.length > 0 || libLoading) return;
+    autoMoodKeyRef.current = key;
+    const q = category === "video"
+      ? (mood === "calm" ? "nature calm landscape" : mood === "energetic" ? "city night motion" : mood === "dark" ? "dark clouds night" : mood === "happy" ? "sunny nature" : "cinematic landscape")
+      : (mood === "calm" ? "ambient calm" : mood === "energetic" ? "upbeat energetic" : mood === "dark" ? "dark cinematic" : mood === "sad" || mood === "melancholic" ? "sad emotional piano" : mood === "happy" ? "happy upbeat" : "cinematic ambient");
+    const provider = category === "video" ? "wikimedia" : "jamendo";
+    void handleLibrarySearch({ q, provider, kind: "video" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category, manifest.track?.mood, projectId]);
   const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
   const [fontBusy, setFontBusy] = useState<string | null>(null);
   const [audioAssets, setAudioAssets] = useState<AssetItem[]>([]);
