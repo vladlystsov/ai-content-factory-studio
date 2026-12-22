@@ -2590,25 +2590,53 @@
 .editor-cat-rail-btn .editor-cat-label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .editor-cat-rail-btn:hover { background: #23262b; color: #f1f3f5; border-color: #2e3238; }
 .editor-cat-rail-btn.is-active { background: #2a2d33; color: #ffffff; border-color: #4d5562; box-shadow: inset 0 0 0 1px rgba(169,155,245,0.35); }
-.editor-footage-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; }
-.editor-footage-grid .editor-footage-thumb-wrap { aspect-ratio: 9 / 14; border-radius: 8px; }
-.editor-footage-grid .editor-footage-name { font-size: 10px; line-height: 1.25; }
-.editor-footage-duration-badge { font-size: 9px; padding: 2px 5px; border-radius: 4px; }
+.editor-footage-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.editor-footage-grid .editor-footage-thumb-wrap { aspect-ratio: 1 / 1; border-radius: 6px; }
+.editor-footage-grid .editor-footage-name { font-size: 9px; line-height: 1.2; }
+.editor-footage-duration-badge { font-size: 8px; padding: 1px 4px; border-radius: 3px; }
+.editor-lib-grid { display:grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 1400px) {
+  .editor-footage-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .editor-recent-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .editor-lib-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 1200px) {
   .editor-media-layout { grid-template-columns: 64px minmax(0, 1fr); }
-  .editor-footage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editor-footage-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .editor-recent-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .editor-lib-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 /* Recent / recommended media previews */
-.editor-recent-block { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,0.06); }
-.editor-recent-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.editor-recent-block { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.editor-recent-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .editor-recent-card { min-width: 0; cursor: grab; }
-.editor-recent-thumb { width: 100%; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: #24272c; border: 1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:center; }
+.editor-recent-thumb { width: 100%; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; background: #24272c; border: 1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:center; }
 .editor-recent-thumb img { width:100%; height:100%; object-fit: cover; display:block; }
-.editor-recent-thumb-audio { background: linear-gradient(180deg,#334055,#1c2230); color:#d7def0; font-size: 22px; }
-.editor-recent-thumb-text { background: #101114; color:#fff; font-size: 14px; font-weight: 700; padding: 8px; text-align:center; }
-.editor-recent-thumb-effect { background: linear-gradient(135deg,#3a2a55,#1a2436); color:#e8defa; font-size: 12px; font-weight: 700; }
-.editor-recent-thumb-font { background: #f0f1f3; color:#111; font-size: 20px; font-weight: 700; }
-.editor-recent-name { margin-top: 4px; font-size: 10px; color: #d7dbe1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.editor-recent-meta { font-size: 9px; color: #8e949d; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-recent-thumb-audio { background: linear-gradient(180deg,#334055,#1c2230); color:#d7def0; font-size: 14px; }
+.editor-recent-thumb-text { background: #101114; color:#fff; font-size: 11px; font-weight: 700; padding: 4px; text-align:center; }
+.editor-recent-thumb-effect { background: linear-gradient(135deg,#3a2a55,#1a2436); color:#e8defa; font-size: 10px; font-weight: 700; }
+.editor-recent-thumb-font { background: #f0f1f3; color:#111; font-size: 13px; font-weight: 700; }
+.editor-recent-name { margin-top: 3px; font-size: 9px; color: #d7dbe1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-recent-meta { font-size: 8px; color: #8e949d; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .editor-recent-card:hover .editor-recent-thumb { border-color: #5a6575; }
+
+/* Compact library cards */
+.editor-lib-card { position: relative; min-width: 0; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; background: #1d2025; overflow: hidden; }
+.editor-lib-thumb { width: 100%; aspect-ratio: 16/10; background: #23262c; overflow: hidden; position: relative; display:flex; align-items:center; justify-content:center; }
+.editor-lib-thumb img { width:100%; height:100%; object-fit: cover; display:block; }
+.editor-lib-meta { padding: 4px 6px 22px; min-width:0; }
+.editor-lib-title { font-size: 9px; color:#e3e6ea; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-lib-sub { font-size: 8px; color:#8d939c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top:2px; }
+.editor-lib-play { position:absolute; left:6px; bottom:6px; width:22px; height:22px; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:rgba(0,0,0,0.45); color:#fff; cursor:pointer; font-size:10px; line-height:1; display:flex; align-items:center; justify-content:center; }
+.editor-lib-play:hover { background: rgba(0,0,0,0.7); }
+.editor-lib-add { position:absolute; right:4px; bottom:4px; width:20px; height:20px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:#2f6feb; color:#fff; cursor:pointer; font-size:14px; line-height:18px; padding:0; }
+.editor-lib-add:disabled { opacity:.5; cursor:default; }
+.editor-footage-thumb-fallback { width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#8d939c; font-size:16px; background:linear-gradient(180deg,#2a2d33,#1f2228); }
+
+/* compact transport */
+.editor-transport { flex-wrap: wrap; gap: 6px; }
+.editor-timecode-current,.editor-timecode-total{font-size:12px;min-width:44px;}
+.editor-transport-btn{min-width:28px;height:28px;padding:0 6px;}
+.editor-transport-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.editor-transport-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}

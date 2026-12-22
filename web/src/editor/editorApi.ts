@@ -643,8 +643,8 @@ export async function searchWikimedia(q: string, kind: "video" | "image" = "vide
   return response.items ?? [];
 }
 
-export async function searchFreesound(q: string, limit = 20): Promise<{ items: LibraryItem[]; error?: string }> {
-  const params = new URLSearchParams({ q, limit: String(limit) });
+export async function searchFreesound(q: string, limit = 20, license: "any"|"cc0"|"cc-by"|"cc-by-nc" = "any"): Promise<{ items: LibraryItem[]; error?: string }> {
+  const params = new URLSearchParams({ q, limit: String(limit), license });
   return jsonRequest<{ items: LibraryItem[]; error?: string }>(`/api/library/freesound/search?${params.toString()}`);
 }
 
