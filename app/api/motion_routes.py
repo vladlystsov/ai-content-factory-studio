@@ -68,6 +68,21 @@ def build_motion_input(
     motion, rel = service.build_and_save_input(workspace=auth.workspace, user=auth.user, track_id=track_id)
     return {"motion_input": motion.model_dump(mode="json"), "path": rel}
 
+@router.post("/tracks/{track_id}/motion/build-llm")
+def build_motion_input_llm(
+    track_id: str,
+    auth: AuthDep,
+    settings: SettingsDep,
+    projects: ProjectServiceDep,
+    tracks: TrackServiceDep,
+    lyrics: LyricsServiceDep,
+    promo: PromoServiceDep,
+) -> dict[str, Any]:
+    service = _service(settings, projects, tracks, lyrics, promo)
+    motion, meta = service.build_input_with_llm(workspace=auth.workspace, user=auth.user, track_id=track_id)
+    _motion, rel = service.save_input(workspace=auth.workspace, user=auth.user, track_id=track_id, motion=motion)
+    return {"motion_input": motion.model_dump(mode="json"), "path": rel, "meta": meta}
+
 
 class MotionRenderRequest(ACFModel):
     format: str = Field(default="webm", pattern="^(webm|mp4)$")
