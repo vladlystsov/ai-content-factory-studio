@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createTrack, listAssets, type AssetItem, type ProjectManifest } from "../api";
 import { AssetLibraryPanel } from "./AssetLibraryPanel";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchWikimedia, type AssetLibraryCategory, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
+import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchFreesound, searchJamendo, searchWikimedia, type AssetLibraryCategory, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
 
 const AUDIO_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["sounds", "music", "effects"];
 const EFFECTS_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["effects"];
@@ -75,6 +75,7 @@ export function MediaBin({
   const [importingUrl, setImportingUrl] = useState(false);
   const [libQuery, setLibQuery] = useState("nature vertical");
   const [libKind, setLibKind] = useState<"video" | "image">("video");
+  const [libProvider, setLibProvider] = useState<"wikimedia" | "freesound" | "jamendo">("wikimedia");
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libLoading, setLibLoading] = useState(false);
   const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
@@ -151,9 +152,21 @@ export function MediaBin({
     if (!q || libLoading) return;
     setLibLoading(true); setActionError(null);
     try {
-      const items = await searchWikimedia(q, libKind, 18);
-      setLibItems(items);
-      if (items.length === 0) setNotice("Ничего не найдено. Попробуйте другой запрос.");
+      if (libProvider === "freesound") {
+        const r = await searchFreesound(q, 18);
+        setLibItems(r.items ?? []);
+        if (r.error) setActionError(r.error);
+        else if ((r.items ?? []).length === 0) setNotice("Ничего не найдено.");
+      } else if (libProvider === "jamendo") {
+        const r = await searchJamendo(q, 18);
+        setLibItems(r.items ?? []);
+        if (r.error) setActionError(r.error);
+        else if ((r.items ?? []).length === 0) setNotice("Ничего не найдено.");
+      } else {
+        const items = await searchWikimedia(q, libKind, 18);
+        setLibItems(items);
+        if (items.length === 0) setNotice("Ничего не найдено. Попробуйте другой запрос.");
+      }
     } catch (err) {
       setActionError(errorText(err));
     } finally {
@@ -397,13 +410,20 @@ export function MediaBin({
           </div>
 
           <div className="editor-import-box">
-            <div className="editor-section-title">Библиотека: Wikimedia Commons</div>
+            <div className="editor-section-title">Библиотека медиа (Wikimedia / Freesound / Jamendo)</div>
             <div className="editor-import-row">
-              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: city night, ocean, abstract)" />
-              <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
-                <option value="video">Видео</option>
-                <option value="image">Фото</option>
+              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: city night, whoosh, ambient)" />
+              <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
+                <option value="wikimedia">Wikimedia</option>
+                <option value="freesound">Freesound (SFX)</option>
+                <option value="jamendo">Jamendo (Music)</option>
               </select>
+              {libProvider === "wikimedia" && (
+                <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
+                  <option value="video">Видео</option>
+                  <option value="image">Фото</option>
+                </select>
+              )}
               <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
             </div>
             <div className="editor-lib-grid">

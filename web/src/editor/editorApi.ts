@@ -623,7 +623,7 @@ export function generatePromo(
 export type LibraryItem = {
   id: string;
   provider: string;
-  kind: "video" | "image";
+  kind: "video" | "image" | "audio";
   title: string;
   thumb_url?: string | null;
   preview_url?: string | null;
@@ -633,12 +633,24 @@ export type LibraryItem = {
   height?: number | null;
   duration_sec?: number | null;
   license?: string | null;
+  author?: string | null;
+  tags?: string[];
 };
 
 export async function searchWikimedia(q: string, kind: "video" | "image" = "video", limit = 20): Promise<LibraryItem[]> {
   const params = new URLSearchParams({ q, kind, limit: String(limit) });
   const response = await jsonRequest<{ items: LibraryItem[] }>(`/api/library/wikimedia/search?${params.toString()}`);
   return response.items ?? [];
+}
+
+export async function searchFreesound(q: string, limit = 20): Promise<{ items: LibraryItem[]; error?: string }> {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  return jsonRequest<{ items: LibraryItem[]; error?: string }>(`/api/library/freesound/search?${params.toString()}`);
+}
+
+export async function searchJamendo(q: string, limit = 20): Promise<{ items: LibraryItem[]; error?: string }> {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  return jsonRequest<{ items: LibraryItem[]; error?: string }>(`/api/library/jamendo/search?${params.toString()}`);
 }
 
 export async function importAssetFromUrl(projectId: string, body: { url: string; kind?: string; filename?: string | null }): Promise<{ asset: { id: string; original_name?: string | null; kind: string }; deduped: boolean; manifest: ProjectManifest | null }> {
