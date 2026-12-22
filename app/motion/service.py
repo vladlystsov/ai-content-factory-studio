@@ -9,6 +9,7 @@ from app.config import Settings
 from app.contracts.motion import MotionRenderInput, MotionScene
 from app.contracts.project import ensure_relative_path
 from app.db.models import User, Workspace
+from app.llm.client import LLMError, generate_json, parse_json_object
 from app.lyrics.service import LyricsService
 from app.projects.service import ProjectService
 from app.promo.service import PromoService
@@ -122,6 +123,9 @@ class MotionService:
 
     def build_and_save_input(self, *, workspace: Workspace, user: User, track_id: str) -> tuple[MotionRenderInput, str]:
         motion = self.build_input(workspace=workspace, user=user, track_id=track_id)
+        return self.save_input(workspace=workspace, user=user, track_id=track_id, motion=motion)
+
+    def save_input(self, *, workspace: Workspace, user: User, track_id: str, motion: MotionRenderInput) -> tuple[MotionRenderInput, str]:
         track, project = self.tracks.get_track(workspace, track_id)
         project_dir = self.projects.project_dir(user.id, project.id)
         rel = ensure_relative_path(self.motion_input_rel_path(track.id))
@@ -129,6 +133,77 @@ class MotionService:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(motion.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return motion, rel
+
+    def build_input_with_llm(self, *, workspace: Workspace, user: User, track_id: str) -> tuple[MotionRenderInput, dict[str, Any]]:
+        base = self.build_input(workspace=workspace, user=user, track_id=track_id)
+        system = (
+            "You create motion overlay plans for a music video editor. "
+            "Return ONLY a JSON object. Use only these templates: "
+            "title_card, lyric_line, progress_bar, beat_pulse, lower_third, outro_card. "
+            "Keep scenes within duration_sec. Do not invent files or external assets."
+        )
+        user_prompt = {
+            "task": "compose_motion_plan",
+            "constraints": {
+                "max_scenes": 60,
+                "allowed_templates": ["title_card","lyric_line","progress_bar","beat_pulse","lower_third","outro_card"],
+                "duration_sec": base.duration_sec,
+                "fps": base.fps,
+                "resolution": list(base.resolution),
+            },
+            "input": {
+                "title": base.title,
+                "artist": base.artist,
+                "mood": base.mood,
+                "duration_sec": base.duration_sec,
+                "lyrics": (base.lyrics or [])[:40],
+                "beats_count": len(base.beats or []),
+                "sections": (base.sections or [])[:20],
+                "promo": base.promo,
+            },
+            "output_schema": {
+                "scenes": [
+                    {"id":"string","template":"title_card","start_sec":0.0,"end_sec":1.0,"text":"optional","data":{}}
+                ],
+                "palette": ["#RRGGBB"]
+            }
+        }
+        try:
+            result = generate_json(settings=self.settings, system=system, user=json.dumps(user_prompt, ensure_ascii=False))
+            payload = parse_json_object(result.text)
+            scenes_raw = payload.get("scenes")
+            if not isinstance(scenes_raw, list):
+                raise LLMError("LLM motion plan missing scenes[]")
+            scenes: list[MotionScene] = []
+            allowed = {"title_card","lyric_line","progress_bar","beat_pulse","lower_third","outro_card"}
+            for i, item in enumerate(scenes_raw[:60]):
+                if not isinstance(item, dict):
+                    continue
+                template = str(item.get("template") or "").strip()
+                if template not in allowed:
+                    continue
+                start = float(item.get("start_sec", 0.0) or 0.0)
+                end = float(item.get("end_sec", start + 0.2) or (start + 0.2))
+                start = max(0.0, min(start, base.duration_sec))
+                end = max(start + 0.05, min(end, base.duration_sec))
+                scenes.append(MotionScene(
+                    id=str(item.get("id") or f"llm-scene-{i+1}"),
+                    template=template,  # type: ignore[arg-type]
+                    start_sec=round(start, 3),
+                    end_sec=round(end, 3),
+                    text=(str(item.get("text")) if item.get("text") is not None else None),
+                    data=item.get("data") if isinstance(item.get("data"), dict) else {},
+                ))
+            if not scenes:
+                raise LLMError("LLM motion plan produced no valid scenes")
+            palette = payload.get("palette") if isinstance(payload.get("palette"), list) else base.palette
+            palette = [str(x) for x in palette if isinstance(x, str)][:6] or base.palette
+            motion = base.model_copy(update={"scenes": scenes, "palette": palette})
+            meta = {"used_llm": True, "provider": result.provider, "model": result.model, "fallback": False}
+            return motion, meta
+        except Exception as exc:
+            meta = {"used_llm": False, "fallback": True, "error": str(exc)}
+            return base, meta
 
 
 def _palette_for_mood(mood: str | None) -> list[str]:
