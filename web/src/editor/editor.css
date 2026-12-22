@@ -2478,32 +2478,38 @@
 /* Selected subtitle frame on preview (Concat-style handles + scale badge) */
 .editor-sub-overlay { pointer-events: none; font-weight: 700; line-height: 1.2; text-align: center; }
 .editor-sub-box {
-  position: relative; display: inline-block; max-width: 100%; padding: 1px 4px;
+  position: relative; display: inline-block; max-width: 100%; padding: 4px 8px;
   white-space: pre-wrap; font-weight: 700; line-height: 1.2; cursor: pointer; pointer-events: auto;
-  border-radius: 2px;
+  border-radius: 2px; user-select: none;
 }
-.editor-sub-box.is-selected { outline: 1.5px solid #a99bf5; outline-offset: 4px; cursor: default; }
+.editor-sub-box.is-selected { outline: none; cursor: grab; }
+.editor-sub-box.is-selected:active { cursor: grabbing; }
+.editor-sub-frame {
+  position: absolute; inset: -6px; border: 1.5px solid #a99bf5; border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(24, 18, 43, 0.35); pointer-events: none;
+}
 .editor-sub-handle {
-  position: absolute; width: 9px; height: 9px; background: #a99bf5; border: 1.5px solid #18122b;
-  border-radius: 2px; z-index: 4; text-shadow: none;
+  position: absolute; width: 10px; height: 10px; background: #a99bf5; border: 1.5px solid #18122b;
+  border-radius: 2px; z-index: 4; text-shadow: none; pointer-events: auto;
 }
-.editor-sub-handle-tl { left: -9px; top: -9px; }
-.editor-sub-handle-tr { right: -9px; top: -9px; }
-.editor-sub-handle-bl { left: -9px; bottom: -9px; }
-.editor-sub-handle-br { right: -9px; bottom: -9px; }
+.editor-sub-handle-tl { left: -11px; top: -11px; cursor: nwse-resize; }
+.editor-sub-handle-tr { right: -11px; top: -11px; cursor: nesw-resize; }
+.editor-sub-handle-bl { left: -11px; bottom: -11px; cursor: nesw-resize; }
+.editor-sub-handle-br { right: -11px; bottom: -11px; cursor: nwse-resize; }
 .editor-sub-rotate {
-  position: absolute; left: 50%; top: -31px; width: 11px; height: 11px; margin-left: -5.5px;
-  background: #a99bf5; border: 2px solid #18122b; border-radius: 50%; z-index: 4;
+  position: absolute; left: 50%; top: -34px; width: 12px; height: 12px; margin-left: -6px;
+  background: #fff; border: 2px solid #a99bf5; border-radius: 50%; z-index: 4; pointer-events: auto; cursor: grab;
 }
 .editor-sub-rotate::before {
-  content: ""; position: absolute; left: 50%; top: 9px; width: 1.5px; height: 15px;
+  content: ""; position: absolute; left: 50%; top: 10px; width: 1.5px; height: 16px;
   background: #a99bf5; transform: translateX(-50%);
 }
+.editor-sub-rotate-dot { display: none; }
 .editor-sub-badge {
-  position: absolute; left: 50%; bottom: -30px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: -32px; transform: translateX(-50%);
   background: #a99bf5; color: #15161b; font-size: 10px; font-weight: 700; line-height: 1.25;
-  padding: 2px 7px; border-radius: 4px; white-space: nowrap; text-shadow: none; z-index: 4;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0;
+  padding: 2px 8px; border-radius: 4px; white-space: nowrap; text-shadow: none; z-index: 4;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0; pointer-events: none;
 }
 
 /* Overlay/effect video clips: violet fill + fx badge */
