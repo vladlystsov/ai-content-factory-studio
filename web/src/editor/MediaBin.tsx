@@ -70,7 +70,7 @@ export function MediaBin({
   const [analyzing, setAnalyzing] = useState(false);
   const [busyAsset, setBusyAsset] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
-  const [category, setCategory] = useState<"video" | "audio" | "subtitles" | "effects" | "fonts">("video");
+  const [category, setCategory] = useState<"project" | "video" | "audio" | "subtitles" | "effects" | "fonts">("project");
   const [importUrl, setImportUrl] = useState("");
   const [importingUrl, setImportingUrl] = useState(false);
   const [libQuery, setLibQuery] = useState("nature vertical");
@@ -278,12 +278,13 @@ export function MediaBin({
   const families = Array.from(new Set(fonts.map((font) => font.family)));
   const analyzedCount = footage.filter((item) => item.analyzed).length;
   const shownError = actionError ?? error;
-  const categories: Array<{ id: typeof category; label: string; icon: ReactNode }> = [
-    { id: "video", label: "Медиа", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M8 8.2v3.6l3.2-1.8z" fill="currentColor"/></svg>) },
-    { id: "audio", label: "Аудио", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8.5 14.2V5.8l7-1.4v8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><circle cx="6.4" cy="14.4" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.5"/><circle cx="13.4" cy="12.6" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>) },
+    const categories: Array<{ id: typeof category; label: string; icon: ReactNode }> = [
+    { id: "project", label: "Этот проект", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 5h5v4H4zM11 5h5v4h-5zM4 11h5v4H4zM11 11h5v4h-5z" fill="none" stroke="currentColor" strokeWidth="1.4"/></svg>) },
+    { id: "video", label: "Видео", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="14" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M8 8l4 2.5L8 13z" fill="currentColor"/></svg>) },
+    { id: "audio", label: "Аудио", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8.5 14.2V5.8l7-1.4v8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><circle cx="7.2" cy="14.2" r="1.3" fill="currentColor"/><circle cx="14.2" cy="12.8" r="1.3" fill="currentColor"/></svg>) },
     { id: "subtitles", label: "Текст", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5.5h10M10 5.5v9.5M7.5 15h5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>) },
-    { id: "effects", label: "Эффекты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 3.5l1.4 3.9 3.9 1.4-3.9 1.4L10 14.1l-1.4-3.9-3.9-1.4 3.9-1.4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>) },
-    { id: "fonts", label: "Шрифты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 15.5 8.4 5h1.2L14 15.5M6.2 12h5.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="M14.8 15.5 16.8 10l2 5.5M15.4 13.8h2.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>) },
+    { id: "effects", label: "Эффекты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 3.5l1.4 3.9 3.9 1.4-3.9 1.4L10 14.1l-1.4-3.9-3.9-1.4 3.9-1.4z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M14.8 11.2l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor"/></svg>) },
+    { id: "fonts", label: "Шрифты", icon: (<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 15.5 8.4 5h1.2L14 15.5M6.2 12h5.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>) },
   ];
 
   return (
@@ -312,7 +313,55 @@ export function MediaBin({
         </div>
         <div className="editor-media-content">
 
-      {category === "audio" && (
+        {category === "project" && (
+          <div className="editor-section">
+            <div className="editor-section-title">Элементы проекта</div>
+            <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>Все медиа проекта. Перетаскивайте на таймлайн для повторного использования.</div>
+            <div className="editor-section-title">Видео / Фото ({footage.length})</div>
+            {footage.length === 0 ? <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>Нет видео.</div> : (
+              <div className="editor-lib-grid">
+                {footage.slice(0, 24).map((item) => (
+                  <div key={item.asset_id} className="editor-lib-card" draggable title={item.name} onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-asset", JSON.stringify({ kind: "video", assetId: item.asset_id, name: item.name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}>
+                    <div className="editor-lib-thumb" style={{position:"relative"}}>
+                      {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback">▣</div>}
+                    </div>
+                    <div className="editor-lib-meta"><div className="editor-lib-title">{item.name}</div><div className="editor-lib-sub">video{item.duration_sec ? ` · ${Math.round(item.duration_sec)}s` : ""}</div></div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="editor-section-title" style={{marginTop:10}}>Аудио ({audioAssets.length})</div>
+            {audioAssets.length === 0 ? <div className="editor-placeholder-muted" style={{fontSize:11, marginBottom:8}}>Нет аудио.</div> : (
+              <div className="editor-lib-grid">
+                {audioAssets.slice(0, 24).map((asset) => (
+                  <div key={asset.id} className="editor-lib-card" draggable title={asset.original_name} onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-asset", JSON.stringify({ kind: "audio", assetId: asset.id, name: asset.original_name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}>
+                    <div className="editor-lib-thumb"><div className="editor-footage-thumb-fallback">♪</div></div>
+                    <div className="editor-lib-meta"><div className="editor-lib-title">{asset.original_name}</div><div className="editor-lib-sub">audio{asset.duration_sec ? ` · ${Math.round(asset.duration_sec)}s` : ""}</div></div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="editor-section-title" style={{marginTop:10}}>Шрифты ({Array.from(new Set(fonts.map((f)=>f.family))).length})</div>
+            {fonts.length === 0 ? <div className="editor-placeholder-muted" style={{fontSize:11}}>Нет шрифтов.</div> : (
+              <div className="editor-lib-grid">
+                {Array.from(new Set(fonts.map((f)=>f.family))).slice(0, 18).map((family) => (
+                  <div key={family} className="editor-lib-card" title={family}>
+                    <div className="editor-lib-thumb"><div className="editor-recent-thumb-font" style={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center"}}><span style={{fontFamily: family}}>Aa</span></div></div>
+                    <div className="editor-lib-meta"><div className="editor-lib-title">{family}</div><div className="editor-lib-sub">font</div></div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {category === "audio" && (
         <div className="editor-section">
           <div className="editor-section-title">Активный трек</div>
           <div className="editor-placeholder-card">

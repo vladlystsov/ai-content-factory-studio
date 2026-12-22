@@ -69,16 +69,16 @@ function fmtTime(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function fmtTimecode(sec: number, fps: number): string {
+function fmtTimecode(sec: number, _fps: number, totalDurationSec?: number): string {
   const safe = Math.max(0, sec);
-  const f = Math.max(1, Math.round(fps || 30));
-  const totalFrames = Math.round(safe * f);
-  const frames = totalFrames % f;
-  const totalSec = Math.floor(totalFrames / f);
+  const totalSec = Math.floor(safe);
   const s = totalSec % 60;
   const m = Math.floor(totalSec / 60) % 60;
   const h = Math.floor(totalSec / 3600);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}:${String(frames).padStart(2, "0")}`;
+  const showHours = (totalDurationSec ?? safe) >= 3600;
+  if (showHours) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  const mm = Math.floor(totalSec / 60);
+  return `${String(mm).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function Icon({ size = 14, children }: { size?: number; children: ReactNode }) {
@@ -1697,9 +1697,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
           <div className="editor-player-bar">
             <div className="editor-timecode" aria-label="Позиция воспроизведения">
-              <span className="editor-timecode-current">{fmtTimecode(playhead, fps)}</span>
+              <span className="editor-timecode-current">{fmtTimecode(playhead, fps, duration)}</span>
               <span className="editor-timecode-sep">/</span>
-              <span className="editor-timecode-total">{fmtTimecode(duration, fps)}</span>
+              <span className="editor-timecode-total">{fmtTimecode(duration, fps, duration)}</span>
             </div>
             <div className="editor-transport-group" role="group" aria-label="Транспорт">
               <button type="button" className="editor-transport-btn" title="В начало" aria-label="В начало" onClick={() => seekTo(0)}><IconSkipStart /></button>

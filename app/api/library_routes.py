@@ -55,21 +55,39 @@ def wikimedia_search(
     limit: int = Query(default=20, ge=1, le=40),
 ) -> dict[str, Any]:
     """Search Wikimedia Commons media files (no API key)."""
-    # Don't use filetype: in gsrsearch (unreliable). Search by text then filter by mime/mediatype.
-    url = (
-        "https://commons.wikimedia.org/w/api.php?action=query&generator=search"
-        f"&gsrsearch={quote_plus(q)}&gsrnamespace=6&gsrlimit={max(limit, 20)}"
-        "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype|duration"
-        "&iiurlwidth=640&format=json&origin=*"
+    query = f"{q} filetype:{'video' if kind == 'video' else 'bitmap'}"
+    search_url = (
+        "https://commons.wikimedia.org/w/api.php?action=query&list=search"
+        f"&srsearch={quote_plus(query)}&srnamespace=6&srlimit={max(limit, 20)}"
+        "&format=json&origin=*"
     )
     try:
-        data = _fetch_json(url, timeout=25)
+        data = _fetch_json(search_url, timeout=25)
     except Exception as exc:
         return {"items": [], "provider": "wikimedia", "q": q, "kind": kind, "error": f"Не удалось запросить Wikimedia Commons: {exc}"}
 
-    pages = ((data.get("query") or {}).get("pages") or {})
+    results = ((data.get("query") or {}).get("search") or [])
+    titles = [str(r.get("title") or "") for r in results if r.get("title")]
+    if not titles:
+        return {"items": [], "provider": "wikimedia", "q": q, "kind": kind}
+
+    info_url = (
+        "https://commons.wikimedia.org/w/api.php?action=query"
+        "&titles=" + quote("|".join(titles[:max(limit, 20)]), safe="|:()'-,._ ")
+        + "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype"
+        "&iiurlwidth=640&format=json&origin=*"
+    )
+    try:
+        data2 = _fetch_json(info_url, timeout=25)
+    except Exception as exc:
+        return {"items": [], "provider": "wikimedia", "q": q, "kind": kind, "error": f"Не удалось получить метаданные Wikimedia: {exc}"}
+
+    pages = ((data2.get("query") or {}).get("pages") or {})
+    # preserve search order
+    order = {t: i for i, t in enumerate(titles)}
+    page_list = sorted(pages.values(), key=lambda p: order.get(str(p.get("title") or ""), 10_000))
     items: list[dict[str, Any]] = []
-    for page in pages.values():
+    for page in page_list:
         infos = page.get("imageinfo") or []
         if not infos:
             continue
@@ -85,7 +103,6 @@ def wikimedia_search(
         extmeta = info.get("extmetadata") or {}
         license_name = ((extmeta.get("LicenseShortName") or {}).get("value") or "").strip()
         title = (page.get("title") or "").replace("File:", "")
-        duration = info.get("duration")
         items.append(
             {
                 "id": str(page.get("pageid")),
@@ -98,13 +115,12 @@ def wikimedia_search(
                 "mime": mime,
                 "width": info.get("width"),
                 "height": info.get("height"),
-                "duration_sec": (duration if isinstance(duration, (int, float)) else None),
+                "duration_sec": (info.get("duration") if isinstance(info.get("duration"), (int, float)) else None),
                 "license": license_name,
             }
         )
         if len(items) >= limit:
             break
-    items.sort(key=lambda x: x.get("title", ""))
     return {"items": items, "provider": "wikimedia", "q": q, "kind": kind}
 
 @router.get("/freesound/search")

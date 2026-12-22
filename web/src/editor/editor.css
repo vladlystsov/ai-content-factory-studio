@@ -2632,3 +2632,10 @@
 .editor-lib-play:hover { background: rgba(0,0,0,0.7); }
 .editor-lib-add { position:absolute; right:4px; bottom:4px; width:20px; height:20px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:#2f6feb; color:#fff; cursor:pointer; font-size:14px; line-height:18px; padding:0; }
 .editor-lib-add:disabled { opacity:.5; cursor:default; }
+
+/* compact transport */
+.editor-transport { flex-wrap: wrap; gap: 6px; }
+.editor-timecode-current,.editor-timecode-total{font-size:12px;min-width:44px;}
+.editor-transport-btn{min-width:28px;height:28px;padding:0 6px;}
+.editor-transport-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+.editor-transport-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
