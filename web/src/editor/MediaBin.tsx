@@ -324,7 +324,24 @@ export function MediaBin({
             </div>
           )}
 
-          <AssetLibraryPanel
+                    {audioAssets.length > 0 && (
+            <div className="editor-recent-block">
+              <div className="editor-section-title">Недавние аудио</div>
+              <div className="editor-recent-strip">
+                {audioAssets.slice(0, 6).map((asset) => (
+                  <div key={asset.id} className="editor-recent-card" title={asset.original_name} draggable onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-asset", JSON.stringify({ kind: "audio", assetId: asset.id, name: asset.original_name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}>
+                    <div className="editor-recent-thumb editor-recent-thumb-audio"><span>♪</span></div>
+                    <div className="editor-recent-name">{asset.original_name}</div>
+                    <div className="editor-recent-meta">{asset.duration_sec ? `${Math.round(asset.duration_sec)}s` : "audio"}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+<AssetLibraryPanel
             projectId={projectId}
             categories={AUDIO_LIBRARY_CATEGORIES}
             title="Библиотека ассетов: звуки и эффекты"
@@ -347,6 +364,23 @@ export function MediaBin({
             <span>Видео-пул · {footage.length}{footage.length > 0 ? ` (${analyzedCount} проанализировано)` : ""}</span>
           </div>
 
+          {footage.length > 0 && (
+            <div className="editor-recent-block">
+              <div className="editor-section-title">Недавние / Рекомендуемые</div>
+              <div className="editor-recent-strip">
+                {footage.slice(0, 6).map((item) => (
+                  <div key={item.asset_id} className="editor-recent-card" title={item.name} draggable onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-asset", JSON.stringify({ kind: "video", assetId: item.asset_id, name: item.name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}>
+                    <div className="editor-recent-thumb">{item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback" />}</div>
+                    <div className="editor-recent-name">{item.name}</div>
+                    <div className="editor-recent-meta">{item.duration_sec ? `${Math.round(item.duration_sec)}s` : "video"}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="editor-import-box">
             <div className="editor-section-title">Импорт по URL</div>
             <div className="editor-import-row">
@@ -457,6 +491,22 @@ export function MediaBin({
       {category === "subtitles" && (
         <div className="editor-section">
           <div className="editor-section-title">Субтитры</div>
+          <div className="editor-recent-block">
+            <div className="editor-section-title">Рекомендуемые стили текста</div>
+            <div className="editor-recent-strip">
+              {[
+                {name:'Классика', sample:'Aa'},
+                {name:'Жирный', sample:'Aa'},
+                {name:'Контур', sample:'Aa'},
+              ].map((p)=> (
+                <div key={p.name} className="editor-recent-card" title={p.name}>
+                  <div className="editor-recent-thumb editor-recent-thumb-text"><span>{p.sample}</span></div>
+                  <div className="editor-recent-name">{p.name}</div>
+                  <div className="editor-recent-meta">text</div>
+                </div>
+              ))}
+            </div>
+          </div>
           <div className="editor-placeholder-card editor-placeholder-muted">Субтитры берутся из Lyrics/LRC. Перетаскивайте блоки на таймлайне или редактируйте во вкладке Lyrics справа.</div>
         </div>
       )}
@@ -464,6 +514,18 @@ export function MediaBin({
       {category === "effects" && (
         <div className="editor-section">
           <div className="editor-section-title">Эффекты</div>
+          <div className="editor-recent-block">
+            <div className="editor-section-title">Рекомендуемые эффекты</div>
+            <div className="editor-recent-strip">
+              {['Fade','Zoom','Blur','Glow','Shake','Slide'].map((name)=> (
+                <div key={name} className="editor-recent-card" title={name}>
+                  <div className="editor-recent-thumb editor-recent-thumb-effect"><span>FX</span></div>
+                  <div className="editor-recent-name">{name}</div>
+                  <div className="editor-recent-meta">effect</div>
+                </div>
+              ))}
+            </div>
+          </div>
           <AssetLibraryPanel
             projectId={projectId}
             categories={EFFECTS_LIBRARY_CATEGORIES}
@@ -477,6 +539,20 @@ export function MediaBin({
       {category === "fonts" && (
         <div className="editor-section">
           <div className="editor-section-title">Шрифты проекта</div>
+          {families.length > 0 && (
+            <div className="editor-recent-block">
+              <div className="editor-section-title">Рекомендуемые шрифты</div>
+              <div className="editor-recent-strip">
+                {families.slice(0, 6).map((family) => (
+                  <div key={family} className="editor-recent-card" title={family}>
+                    <div className="editor-recent-thumb editor-recent-thumb-font"><span style={{fontFamily: family}}>Aa</span></div>
+                    <div className="editor-recent-name">{family}</div>
+                    <div className="editor-recent-meta">font</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {fonts.length === 0 ? (
             <div className="editor-placeholder-card editor-placeholder-muted">В проекте пока нет импортированных шрифтов.</div>
           ) : (

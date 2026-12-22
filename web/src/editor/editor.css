@@ -2036,14 +2036,15 @@
 .editor-track-kind-video .editor-track-lane { min-height: 92px; }
 .editor-track-kind-audio { min-height: 64px; }
 .editor-track-kind-audio .editor-track-lane { min-height: 64px; }
-.editor-track-kind-subtitle, .editor-track-kind-generic { min-height: 42px; }
-.editor-track-kind-subtitle .editor-track-lane, .editor-track-kind-generic .editor-track-lane { min-height: 42px; }
+.editor-track-kind-subtitle, .editor-track-kind-generic { min-height: 22px; }
+.editor-track-kind-subtitle .editor-track-lane, .editor-track-kind-generic .editor-track-lane { min-height: 22px; }
 
 /* clips fill lanes */
 .editor-track-lane .editor-clip { top: 3px; bottom: 3px; }
 .editor-track-kind-audio .editor-clip-audio { top: 3px; bottom: 3px; min-height: 56px; }
 .editor-track-kind-video .editor-clip-video { top: 3px; bottom: 3px; }
-.editor-track-kind-subtitle .editor-clip-subtitle { top: 4px; bottom: 4px; }
+.editor-track-kind-subtitle .editor-clip-subtitle { top: 1px; bottom: 1px; }
+.editor-track-kind-subtitle .editor-clip-label { font-size: 10px; line-height: 1.1; }
 
 .editor-track-add-row { min-height: 34px; }
 .editor-track-add-row .editor-track-lane { min-height: 34px; background: transparent; border-style: dashed; opacity: .5; }
@@ -2597,3 +2598,17 @@
   .editor-media-layout { grid-template-columns: 64px minmax(0, 1fr); }
   .editor-footage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Recent / recommended media previews */
+.editor-recent-block { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.editor-recent-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.editor-recent-card { min-width: 0; cursor: grab; }
+.editor-recent-thumb { width: 100%; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: #24272c; border: 1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:center; }
+.editor-recent-thumb img { width:100%; height:100%; object-fit: cover; display:block; }
+.editor-recent-thumb-audio { background: linear-gradient(180deg,#334055,#1c2230); color:#d7def0; font-size: 22px; }
+.editor-recent-thumb-text { background: #101114; color:#fff; font-size: 14px; font-weight: 700; padding: 8px; text-align:center; }
+.editor-recent-thumb-effect { background: linear-gradient(135deg,#3a2a55,#1a2436); color:#e8defa; font-size: 12px; font-weight: 700; }
+.editor-recent-thumb-font { background: #f0f1f3; color:#111; font-size: 20px; font-weight: 700; }
+.editor-recent-name { margin-top: 4px; font-size: 10px; color: #d7dbe1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-recent-meta { font-size: 9px; color: #8e949d; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editor-recent-card:hover .editor-recent-thumb { border-color: #5a6575; }
