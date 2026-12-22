@@ -1467,7 +1467,54 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
   const activeSubtitleItemId = activeSubtitleIndex >= 0 ? `s-${activeSubtitleIndex}` : null;
   const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
-  const subtitleScalePct = Math.round((style.font_size / Math.max(1, DEFAULT_STYLE.font_size)) * 100);
+  const [subTransform, setSubTransform] = useState({ x: 0, y: 0, scale: 1, rotate: 0 });
+  const subDragRef = useRef<null | { mode: "move" | "scale"; startX: number; startY: number; baseX: number; baseY: number; baseScale: number }>(null);
+  useEffect(() => {
+    setSubTransform({ x: 0, y: 0, scale: 1, rotate: 0 });
+  }, [activeSubtitleItemId]);
+  const subtitleScalePct = Math.round(((style.font_size * subTransform.scale) / Math.max(1, DEFAULT_STYLE.font_size)) * 100);
+
+  const beginSubtitleMove = (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (!subtitleSelected) return;
+    event.preventDefault();
+    event.stopPropagation();
+    subDragRef.current = { mode: "move", startX: event.clientX, startY: event.clientY, baseX: subTransform.x, baseY: subTransform.y, baseScale: subTransform.scale };
+    const onMove = (ev: PointerEvent) => {
+      const drag = subDragRef.current;
+      if (!drag || drag.mode !== "move") return;
+      setSubTransform((prev) => ({ ...prev, x: drag.baseX + (ev.clientX - drag.startX), y: drag.baseY + (ev.clientY - drag.startY) }));
+    };
+    const onUp = () => {
+      subDragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const beginSubtitleScale = (event: React.PointerEvent<HTMLSpanElement>) => {
+    if (!subtitleSelected) return;
+    event.preventDefault();
+    event.stopPropagation();
+    subDragRef.current = { mode: "scale", startX: event.clientX, startY: event.clientY, baseX: subTransform.x, baseY: subTransform.y, baseScale: subTransform.scale };
+    const onMove = (ev: PointerEvent) => {
+      const drag = subDragRef.current;
+      if (!drag || drag.mode !== "scale") return;
+      const dx = ev.clientX - drag.startX;
+      const dy = ev.clientY - drag.startY;
+      const delta = (dx - dy) / 220;
+      const nextScale = clamp(drag.baseScale + delta, 0.5, 2.2);
+      setSubTransform((prev) => ({ ...prev, scale: nextScale }));
+    };
+    const onUp = () => {
+      subDragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const beginRulerScrub = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1578,16 +1625,18 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
                   bottom: `${Math.max(8, style.safe_bottom * 100)}%`,
+                  transform: `translate(${subTransform.x}px, ${subTransform.y}px)`,
                 }}>
                   <span
                     className={"editor-sub-box" + (subtitleSelected ? " is-selected" : "")}
                     style={{
                       fontFamily: style.font_family,
-                      fontSize: `clamp(14px, ${Math.max(14, style.font_size / 3)}px, 34px)`,
+                      fontSize: `clamp(14px, ${Math.max(14, (style.font_size * subTransform.scale) / 3)}px, 42px)`,
                       color: style.color,
                       textShadow: `0 0 ${style.outline_width}px ${style.outline_color}, 0 1px 2px rgba(0,0,0,.8)`,
                     }}
                     title="Нажмите, чтобы выбрать субтитр"
+                    onPointerDown={beginSubtitleMove}
                     onClick={() => {
                       if (!activeSubtitleItemId) return;
                       setSelectedItemId(activeSubtitleItemId);
@@ -1597,12 +1646,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                     {activeSubtitle.text}
                     {subtitleSelected && (
                       <>
+                        <span className="editor-sub-frame" aria-hidden="true" />
                         <span className="editor-sub-handle editor-sub-handle-tl" aria-hidden="true" />
                         <span className="editor-sub-handle editor-sub-handle-tr" aria-hidden="true" />
                         <span className="editor-sub-handle editor-sub-handle-bl" aria-hidden="true" />
-                        <span className="editor-sub-handle editor-sub-handle-br" aria-hidden="true" />
-                        <span className="editor-sub-rotate" aria-hidden="true" />
-                        <span className="editor-sub-badge">{subtitleScalePct}% · 0°</span>
+                        <span className="editor-sub-handle editor-sub-handle-br" aria-hidden="true" onPointerDown={beginSubtitleScale} />
+                        <span className="editor-sub-rotate" aria-hidden="true"><span className="editor-sub-rotate-dot" /></span>
+                        <span className="editor-sub-badge">{subtitleScalePct}% · {Math.round(subTransform.rotate)}°</span>
                       </>
                     )}
                   </span>
