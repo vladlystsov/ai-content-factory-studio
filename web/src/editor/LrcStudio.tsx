@@ -78,6 +78,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
   const [reloadToken, setReloadToken] = useState(0);
 
   const [doc, setDoc] = useState<LyricsDocument | null>(null);
+  const [baselineDoc, setBaselineDoc] = useState<LyricsDocument | null>(null);
   const [lrc, setLrc] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -174,8 +175,9 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackId, reloadToken]);
 
-  function applyBundle(bundle: LyricsBundle): void {
+  function applyBundle(bundle: LyricsBundle, options?: { keepBaseline?: boolean }): void {
     setDoc(bundle.lyrics);
+    if (!options?.keepBaseline) setBaselineDoc(bundle.lyrics);
     setLrc(bundle.lrc);
     setIssues([]);
     setDirty(false);
@@ -217,6 +219,59 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
         };
       }),
     }));
+  }
+
+  function setLineTiming(lineIndex: number, field: "start_ms" | "end_ms", valueMs: number): void {
+    updateDoc((current) => ({
+      ...current,
+      lines: current.lines.map((line, idx) => {
+        if (idx !== lineIndex) return line;
+        const nextStart = field === "start_ms" ? Math.max(0, valueMs) : line.start_ms;
+        let nextEnd = field === "end_ms" ? Math.max(0, valueMs) : line.end_ms;
+        if (nextEnd <= nextStart) nextEnd = nextStart + 200;
+        return { ...line, start_ms: nextStart, end_ms: nextEnd, words: [] };
+      }),
+    }));
+  }
+
+  function insertLine(afterIndex: number): void {
+    updateDoc((current) => {
+      const prev = current.lines[afterIndex];
+      const next = current.lines[afterIndex + 1];
+      const start = prev ? prev.end_ms : 0;
+      const end = next ? Math.max(start + 200, Math.min(next.start_ms, start + 2000)) : start + 2000;
+      const line = {
+        index: 0,
+        start_ms: start,
+        end_ms: Math.max(start + 200, end),
+        text: "",
+        raw_text: "",
+        confidence: 1,
+        flags: [],
+        words: [],
+      };
+      const lines = [...current.lines];
+      lines.splice(afterIndex + 1, 0, line as any);
+      return { ...current, lines: lines.map((l, i) => ({ ...l, index: i })) };
+    });
+  }
+
+  function rollbackTimings(): void {
+    if (!baselineDoc) return;
+    setDoc((current) => {
+      if (!current) return baselineDoc;
+      const baseByIndex = new Map(baselineDoc.lines.map((l, i) => [i, l]));
+      return {
+        ...current,
+        lines: current.lines.map((line, i) => {
+          const base = baseByIndex.get(i);
+          if (!base) return line;
+          return { ...line, start_ms: base.start_ms, end_ms: base.end_ms, words: base.words ?? [] };
+        }),
+      };
+    });
+    setDirty(true);
+    setNotice("Таймкоды строк откатены к последней сохранённой/распознанной версии. Нажмите «Сохранить», чтобы применить.");
   }
 
   function seekToLine(lineIndex: number): void {
@@ -269,7 +324,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
     setNotice(null);
     try {
       const bundle = await saveTrackLyrics(trackId, doc);
-      applyBundle(bundle);
+      applyBundle(bundle, { keepBaseline: true });
       setNotice(`Сохранено · v${bundle.lyrics.version}`);
       onManifest(bundle.manifest);
       onChanged?.();
@@ -503,14 +558,25 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
             Импорт
           </button>
           {doc && (
-            <button
-              type="button"
-              className="editor-chip-btn editor-chip-primary"
-              disabled={saving || !dirty}
-              onClick={() => void handleSave()}
-            >
-              {saving ? "…" : "Сохранить"}
-            </button>
+            <>
+              <button
+                type="button"
+                className="editor-chip-btn editor-chip-primary"
+                disabled={saving || !dirty}
+                onClick={() => void handleSave()}
+              >
+                {saving ? "…" : "Применить изменения"}
+              </button>
+              <button
+                type="button"
+                className="editor-chip-btn"
+                disabled={!baselineDoc}
+                onClick={rollbackTimings}
+                title="Откатить таймкоды строк к последней сохранённой/распознанной версии"
+              >
+                Откатить назад
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -599,19 +665,46 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
                   }`}
                 >
                   <div className="editor-lrc-line-head">
-                    <button
-                      type="button"
-                      className="editor-lrc-time-btn"
-                      title="Перейти к строке"
-                      onClick={() => seekToLine(index)}
-                    >
-                      {formatMs(line.start_ms)} → {formatMs(line.end_ms)}
-                    </button>
+                    <div className="editor-lrc-line-times" style={{display:"flex", gap:6, alignItems:"center", flexWrap:"wrap"}}>
+                      <button
+                        type="button"
+                        className="editor-lrc-time-btn"
+                        title="Перейти к строке"
+                        onClick={() => seekToLine(index)}
+                      >
+                        ▶
+                      </button>
+                      <label style={{display:"inline-flex", gap:4, alignItems:"center", fontSize:12}}>
+                        <span>start</span>
+                        <input
+                          type="number"
+                          step="10"
+                          min={0}
+                          value={line.start_ms}
+                          onFocus={() => setSelected(index)}
+                          onChange={(e) => setLineTiming(index, "start_ms", Number(e.target.value || 0))}
+                          style={{width:88}}
+                        />
+                      </label>
+                      <label style={{display:"inline-flex", gap:4, alignItems:"center", fontSize:12}}>
+                        <span>end</span>
+                        <input
+                          type="number"
+                          step="10"
+                          min={0}
+                          value={line.end_ms}
+                          onFocus={() => setSelected(index)}
+                          onChange={(e) => setLineTiming(index, "end_ms", Number(e.target.value || 0))}
+                          style={{width:88}}
+                        />
+                      </label>
+                      <span style={{opacity:.75, fontSize:12}}>{formatMs(line.start_ms)} → {formatMs(line.end_ms)}</span>
+                    </div>
                     <div className="editor-lrc-line-btns">
                       <button
                         type="button"
                         className="editor-chip-btn"
-                        title="Сдвинуть строку на 10 мс раньше ([)"
+                        title="Сдвинуть строку на 10 мс назад ([)"
                         onClick={() => nudgeLine(index, -10)}
                       >
                         −10
@@ -619,10 +712,18 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged }: LrcStu
                       <button
                         type="button"
                         className="editor-chip-btn"
-                        title="Сдвинуть строку на 10 мс позже (])"
+                        title="Сдвинуть строку на 10 мс вперёд (])"
                         onClick={() => nudgeLine(index, 10)}
                       >
                         +10
+                      </button>
+                      <button
+                        type="button"
+                        className="editor-chip-btn"
+                        title="Вставить строку ниже"
+                        onClick={() => insertLine(index)}
+                      >
+                        +
                       </button>
                     </div>
                   </div>

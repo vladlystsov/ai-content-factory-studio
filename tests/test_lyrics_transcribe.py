@@ -161,3 +161,47 @@ def test_transcribers_endpoint_reports_model_availability_from_local_cache(
         assert items["faster-whisper"]["available"] is False
         assert items["whisper-nbest"]["available"] is False
         assert is_whisper_model_available(Settings(workspace_root=tmp_path / "empty", whisper_model_path="small")) is False
+
+def test_faster_whisper_splits_overlong_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_segments(self: Any, inp: TranscribeInput, *, settings: Settings, beam_size: int, temperature: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "start": 0.0,
+                "end": 6.0,
+                "text": "this is a very long lyric line that should be split into smaller chunks for readability",
+                "avg_logprob": -0.2,
+                "words": [
+                    {"start": 0.0, "end": 0.5, "text": "this", "probability": 0.9},
+                    {"start": 0.5, "end": 0.8, "text": "is", "probability": 0.9},
+                    {"start": 0.8, "end": 1.0, "text": "a", "probability": 0.9},
+                    {"start": 1.0, "end": 1.3, "text": "very", "probability": 0.9},
+                    {"start": 1.3, "end": 1.7, "text": "long", "probability": 0.9},
+                    {"start": 1.7, "end": 2.1, "text": "lyric", "probability": 0.9},
+                    {"start": 2.1, "end": 2.4, "text": "line", "probability": 0.9},
+                    {"start": 2.4, "end": 2.8, "text": "that", "probability": 0.9},
+                    {"start": 2.8, "end": 3.2, "text": "should", "probability": 0.9},
+                    {"start": 3.2, "end": 3.4, "text": "be", "probability": 0.9},
+                    {"start": 3.4, "end": 3.8, "text": "split", "probability": 0.9},
+                    {"start": 3.8, "end": 4.1, "text": "into", "probability": 0.9},
+                    {"start": 4.1, "end": 4.6, "text": "smaller", "probability": 0.9},
+                    {"start": 4.6, "end": 5.0, "text": "chunks", "probability": 0.9},
+                    {"start": 5.0, "end": 5.3, "text": "for", "probability": 0.9},
+                    {"start": 5.3, "end": 6.0, "text": "readability", "probability": 0.9},
+                ],
+            }
+        ]
+
+    monkeypatch.setattr(FasterWhisperTranscriber, "_transcribe_segments", fake_segments)
+    doc = FasterWhisperTranscriber().transcribe(
+        TranscribeInput(track_id="t1", audio_path=tmp_path / "a.wav", duration_sec=10.0, language="en"),
+        settings=Settings(workspace_root=tmp_path),
+    )
+
+    assert len(doc.lines) >= 2
+    assert all(len(line.text) <= 42 for line in doc.lines)
+    assert " ".join(line.text for line in doc.lines).startswith("this is a very long")
+    assert all(b.start_ms >= a.start_ms for a, b in zip(doc.lines, doc.lines[1:], strict=False))
+    assert all(b.start_ms >= a.end_ms - 50 for a, b in zip(doc.lines, doc.lines[1:], strict=False))
+
