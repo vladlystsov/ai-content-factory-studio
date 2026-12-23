@@ -155,7 +155,7 @@ export function AssetLibraryPanel({
 
       {catalog && !catalog.configured && (
         <div className="editor-placeholder-muted" style={{ fontSize: 11 }}>
-          Каталог манифеста не подключён (нужен ACF_ASSET_MANIFEST_URL в .env — это URL на JSON-манифест, не API-ключ). Для Freesound/Jamendo используйте блок поиска выше.
+          Каталог манифеста не подключён. Это отдельный каталог по JSON-манифесту, API-ключ не нужен: укажите ACF_ASSET_MANIFEST_URL в .env (URL на JSON) и перезапустите backend. Freesound/Jamendo ищутся в блоке внешнего аудио.
         </div>
       )}
 

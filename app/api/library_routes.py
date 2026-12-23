@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import time
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote, quote_plus
@@ -48,50 +49,131 @@ def _fetch_json(url: str, timeout: int = 30) -> dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _wikimedia_gateway_titles(query: str, kind: str, limit: int) -> list[str]:
+    filetype = {"video": "video", "image": "bitmap", "audio": "audio"}[kind]
+    url = (
+        "https://api.wikimedia.org/core/v1/commons/search/page?"
+        f"q={quote_plus(f'{query} filetype:{filetype}')}&limit={max(limit, 20)}"
+    )
+    data = _fetch_json(url, timeout=25)
+    if isinstance(data.get("error"), dict):
+        err = data["error"]
+        raise RuntimeError(str(err.get("info") or err.get("code") or "Wikimedia search error"))
+    pages = data.get("pages") or []
+    if isinstance(pages, dict):
+        pages = list(pages.values())
+    out: list[str] = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        key = str(page.get("key") or page.get("title") or "").strip()
+        if key.startswith("File:"):
+            out.append(key.replace("_", " "))
+    return out[: max(limit, 20)]
+
+
+def _wikimedia_api_titles(query: str, limit: int) -> list[str]:
+    url = (
+        "https://commons.wikimedia.org/w/api.php?action=query&list=search"
+        f"&srsearch={quote_plus(query)}&srnamespace=6&srlimit={max(limit, 20)}"
+        "&format=json"
+    )
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            data = _fetch_json(url, timeout=25)
+            if isinstance(data.get("error"), dict):
+                err = data["error"]
+                code = str(err.get("code") or "")
+                if code == "cirrussearch-too-busy-error" and attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                raise RuntimeError(str(err.get("info") or code or "Wikimedia search error"))
+            results = (data.get("query") or {}).get("search") or []
+            return [str(r.get("title") or "") for r in results if r.get("title")]
+        except Exception as exc:
+            last_error = exc
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+    if last_error:
+        raise last_error
+    return []
+
+
 @router.get("/wikimedia/search")
 def wikimedia_search(
     q: str = Query(min_length=2, max_length=120),
-    kind: str = Query(default="video", pattern="^(video|image)$"),
+    kind: str = Query(default="video", pattern="^(video|image|audio)$"),
     limit: int = Query(default=20, ge=1, le=40),
 ) -> dict[str, Any]:
     """Search Wikimedia Commons media files (no API key)."""
-    def _run_search(query: str) -> list[str]:
-        search_url = (
-            "https://commons.wikimedia.org/w/api.php?action=query&list=search"
-            f"&srsearch={quote_plus(query)}&srnamespace=6&srlimit={max(limit, 20)}"
-            "&format=json&origin=*"
-        )
-        data = _fetch_json(search_url, timeout=25)
-        results = ((data.get("query") or {}).get("search") or [])
-        return [str(r.get("title") or "") for r in results if r.get("title")]
-
-    filetype = "video" if kind == "video" else "bitmap"
     titles: list[str] = []
+    errors: list[str] = []
+    searched = False
     try:
-        titles = _run_search(f"{q} filetype:{filetype}")
-        if not titles:
-            # fallback: plain search, filter by mime below
-            titles = _run_search(q)
+        titles = _wikimedia_gateway_titles(q, kind, max(limit, 20))
+        searched = True
     except Exception as exc:
-        return {"items": [], "provider": "wikimedia", "q": q, "kind": kind, "error": f"Не удалось запросить Wikimedia Commons: {exc}"}
+        errors.append(str(exc))
+    if not titles and not searched:
+        try:
+            filetype = {"video": "video", "image": "bitmap", "audio": "audio"}[kind]
+            titles = _wikimedia_api_titles(f"{q} filetype:{filetype}", max(limit, 20))
+            searched = True
+        except Exception as exc:
+            errors.append(str(exc))
+    words = q.split()
+    if not titles and searched and len(words) > 1:
+        # Multi-word queries (e.g. "nature vertical") are too strict for Commons:
+        # retry with the first meaningful keyword and the same filetype filter.
+        try:
+            titles = _wikimedia_gateway_titles(words[0], kind, max(limit, 20))
+        except Exception as exc:
+            errors.append(str(exc))
+    if not titles and not searched:
+        reason = errors[-1] if errors else "поиск недоступен"
+        return {
+            "items": [],
+            "provider": "wikimedia",
+            "q": q,
+            "kind": kind,
+            "error": f"Не удалось запросить Wikimedia Commons: {reason}",
+        }
 
     if not titles:
         return {"items": [], "provider": "wikimedia", "q": q, "kind": kind}
 
-    info_url = (
-        "https://commons.wikimedia.org/w/api.php?action=query"
-        "&titles=" + quote("|".join(titles[:max(limit, 20)]), safe="|:()'-,._ ")
-        + "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype"
-        "&iiurlwidth=640&format=json&origin=*"
-    )
+    pages: dict[str, Any] = {}
+    batch_size = 20
     try:
-        data2 = _fetch_json(info_url, timeout=25)
+        for start in range(0, len(titles), batch_size):
+            chunk = titles[start : start + batch_size]
+            info_url = (
+                "https://commons.wikimedia.org/w/api.php?action=query"
+                f"&titles={quote('|'.join(chunk), safe='|')}"
+                "&prop=imageinfo&iiprop=url|mime|size|extmetadata|mediatype"
+                "&iiurlwidth=640&format=json"
+            )
+            data2 = _fetch_json(info_url, timeout=25)
+            if isinstance(data2.get("error"), dict):
+                err = data2["error"]
+                raise RuntimeError(str(err.get("info") or err.get("code") or "Wikimedia API error"))
+            pages.update((data2.get("query") or {}).get("pages") or {})
     except Exception as exc:
-        return {"items": [], "provider": "wikimedia", "q": q, "kind": kind, "error": f"Не удалось получить метаданные Wikimedia: {exc}"}
+        return {
+            "items": [],
+            "provider": "wikimedia",
+            "q": q,
+            "kind": kind,
+            "error": f"Не удалось получить метаданные Wikimedia: {exc}",
+        }
 
-    pages = ((data2.get("query") or {}).get("pages") or {})
-    order = {t: i for i, t in enumerate(titles)}
-    page_list = sorted(pages.values(), key=lambda p: order.get(str(p.get("title") or ""), 10_000))
+    order = {t.replace("_", " "): i for i, t in enumerate(titles)}
+    page_list = sorted(
+        pages.values(),
+        key=lambda p: order.get(str(p.get("title") or "").replace("_", " "), 10_000),
+    )
     items: list[dict[str, Any]] = []
     for page in page_list:
         infos = page.get("imageinfo") or []
@@ -103,18 +185,30 @@ def wikimedia_search(
         if kind == "video":
             if not (mime.startswith("video/") or mediatype == "VIDEO"):
                 continue
-        else:
-            if not (mime.startswith("image/") or mediatype in {"BITMAP", "DRAWING"}):
+        elif kind == "audio":
+            if not (mime.startswith("audio/") or mediatype == "AUDIO"):
                 continue
+        elif not (mime.startswith("image/") or mediatype in {"BITMAP", "DRAWING"}):
+            continue
         extmeta = info.get("extmetadata") or {}
         license_name = ((extmeta.get("LicenseShortName") or {}).get("value") or "").strip()
-        title = (page.get("title") or "").replace("File:", "")
+        title = str(page.get("title") or "").replace("File:", "")
         duration = info.get("duration")
+        if isinstance(duration, str):
+            try:
+                duration = float(duration)
+            except ValueError:
+                duration = None
+        duration_sec = (
+            duration
+            if isinstance(duration, (int, float)) and not isinstance(duration, bool)
+            else None
+        )
         items.append(
             {
                 "id": str(page.get("pageid")),
                 "provider": "wikimedia",
-                "kind": "video" if kind == "video" else "image",
+                "kind": kind,
                 "title": title,
                 "thumb_url": info.get("thumburl") or info.get("url"),
                 "preview_url": info.get("url"),
@@ -122,7 +216,7 @@ def wikimedia_search(
                 "mime": mime,
                 "width": info.get("width"),
                 "height": info.get("height"),
-                "duration_sec": (duration if isinstance(duration, (int, float)) else None),
+                "duration_sec": duration_sec,
                 "license": license_name,
             }
         )

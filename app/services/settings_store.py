@@ -172,6 +172,7 @@ def effective_settings(settings: Settings) -> dict[str, Any]:
             "jamendo_configured": bool(settings.jamendo_client_id),
             "google_fonts_configured": bool(settings.google_fonts_api_key),
             "comfyui_configured": bool(settings.comfyui_base_url),
+            "asset_manifest_configured": bool(settings.asset_manifest_url),
         },
         "settings_file": str(settings_file(settings)),
     }
