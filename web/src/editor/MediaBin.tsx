@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createTrack, listAssets, type AssetItem, type ProjectManifest } from "../api";
 import { AssetLibraryPanel } from "./AssetLibraryPanel";
 import type { EditorDataSource } from "./adapter/editorDataSource";
-import { errorText, fontsCatalog, importAssetFromUrl, resolveFont, searchFreesound, searchJamendo, searchWikimedia, type AssetLibraryCategory, type FontItem, type FootageItem, type FootagePatch, type LibraryItem } from "./editorApi";
+import { errorText, fontsCatalog, importAssetFromUrl, loadMediaCapabilities, resolveFont, searchFreesound, searchJamendo, searchWikimedia, type AssetLibraryCategory, type FontItem, type FootageItem, type FootagePatch, type LibraryItem, type MediaCapabilities } from "./editorApi";
 
 const AUDIO_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["sounds", "music", "effects"];
 const EFFECTS_LIBRARY_CATEGORIES: AssetLibraryCategory[] = ["effects"];
@@ -80,24 +80,39 @@ export function MediaBin({
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [libLoading, setLibLoading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [mediaCaps, setMediaCaps] = useState<MediaCapabilities | null>(null);
   const [recentLib, setRecentLib] = useState<LibraryItem[]>(() => {
     try { const raw = localStorage.getItem(`acf_recent_lib_${projectId}`); const v = raw ? JSON.parse(raw) : []; return Array.isArray(v) ? v.slice(0,12) : []; } catch { return []; }
   });
 
+  useEffect(() => {
+    let cancelled = false;
+    void loadMediaCapabilities()
+      .then((caps) => { if (!cancelled) setMediaCaps(caps); })
+      .catch(() => { if (!cancelled) setMediaCaps(null); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    setPreviewUrl(null);
+  }, [category, libProvider]);
+
   const autoMoodKeyRef = useRef<string>("");
   useEffect(() => {
+    // Only the keyless Wikimedia video search is auto-suggested. External audio
+    // providers (Jamendo/Freesound) are searched on explicit user action so a
+    // slow or unreachable provider can never block the audio tab.
+    if (category !== "video") return;
     const mood = (manifest.track?.mood || "").toLowerCase().trim();
     if (!mood) return;
-    if (category !== "audio" && category !== "video") return;
-    const key = `${projectId}|${category}|${mood}`;
+    const key = `${projectId}|video|${mood}`;
     if (autoMoodKeyRef.current === key) return;
-    if (libItems.length > 0 || libLoading) return;
+    if (libLoading) return;
+    const hasVideo = libItems.some((item) => item.kind === "video" || item.kind === "image");
+    if (hasVideo) return;
     autoMoodKeyRef.current = key;
-    const q = category === "video"
-      ? (mood === "calm" ? "nature calm landscape" : mood === "energetic" ? "city night motion" : mood === "dark" ? "dark clouds night" : mood === "happy" ? "sunny nature" : "cinematic landscape")
-      : (mood === "calm" ? "ambient calm" : mood === "energetic" ? "upbeat energetic" : mood === "dark" ? "dark cinematic" : mood === "sad" || mood === "melancholic" ? "sad emotional piano" : mood === "happy" ? "happy upbeat" : "cinematic ambient");
-    const provider = category === "video" ? "wikimedia" : "jamendo";
-    void handleLibrarySearch({ q, provider, kind: "video" });
+    const q = mood === "calm" ? "nature calm landscape" : mood === "energetic" ? "city night motion" : mood === "dark" ? "dark clouds night" : mood === "happy" ? "sunny nature" : "cinematic landscape";
+    void handleLibrarySearch({ q, provider: "wikimedia", kind: "video" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, manifest.track?.mood, projectId]);
   const [fontCatalog, setFontCatalog] = useState<Array<{family:string}>>([]);
@@ -169,14 +184,15 @@ export function MediaBin({
     }
   }
 
-  async function handleLibrarySearch(override?: { q?: string; provider?: "wikimedia"|"freesound"|"jamendo"; kind?: "video"|"image" }): Promise<void> {
+  async function handleLibrarySearch(override?: { q?: string; provider?: "wikimedia"|"freesound"|"jamendo"; kind?: "video"|"image"|"audio" }): Promise<void> {
     const q = (override?.q ?? libQuery).trim();
     const provider = override?.provider ?? libProvider;
-    const kind = override?.kind ?? libKind;
+    // The audio tab searches Wikimedia Commons audio (not video) when selected.
+    const kind = override?.kind ?? (category === "audio" ? "audio" : libKind);
     if (!q || libLoading) return;
     if (override?.q) setLibQuery(override.q);
     if (override?.provider) setLibProvider(override.provider);
-    setLibLoading(true); setActionError(null);
+    setLibLoading(true); setActionError(null); setNotice(null);
     try {
       if (provider === "freesound") {
         const r = await searchFreesound(q, 18, libLicense);
@@ -439,40 +455,7 @@ export function MediaBin({
             </div>
           )}
           <div className="editor-import-box">
-            <div className="editor-section-title">Поиск внешнего аудио (Freesound / Jamendo)</div>
-            <div className="editor-import-row">
-              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: whoosh, ambient, piano)" />
-              <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
-                <option value="freesound">Freesound (SFX)</option>
-                <option value="jamendo">Jamendo (Music)</option>
-                <option value="wikimedia">Wikimedia</option>
-              </select>
-              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
-            </div>
-            <div className="editor-lib-grid">
-              {libItems.filter((i) => i.kind === "audio" || libProvider === "freesound" || libProvider === "jamendo").map((item) => (
-                <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
-                  const url = item.preview_url || item.source_url || "";
-                  e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
-                  e.dataTransfer.effectAllowed = "copy";
-                }} title={item.title}>
-                  <div className="editor-lib-thumb">
-                    {item.thumb_url ? <img src={item.thumb_url} alt="" loading="lazy" /> : <div className="editor-footage-thumb-fallback" />}
-                  </div>
-                  <div className="editor-lib-meta">
-                    <div className="editor-lib-title">{item.title}</div>
-                    <div className="editor-lib-sub">{item.provider}{item.duration_sec ? ` · ${Math.round(item.duration_sec)}s` : ""}</div>
-                  </div>
-                  <button type="button" className="editor-lib-add" disabled={importingUrl} onClick={() => void importLibraryItem(item)} title="Импортировать в проект">+</button>
-                </div>
-              ))}
-            </div>
-            <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
-              Для Freesound нужен ACF_FREESOUND_API_KEY, для Jamendo — ACF_JAMENDO_CLIENT_ID. Wikimedia работает без ключа. После изменения .env перезапустите backend.
-            </div>
-          </div>
-          <div className="editor-import-box">
-            <div className="editor-section-title">Внешнее аудио (Freesound / Jamendo / Wikimedia)</div>
+            <div className="editor-section-title">Поиск внешнего аудио (Freesound / Jamendo / Wikimedia)</div>
             <div className="editor-import-row">
               <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (whoosh, ambient, piano...)" />
               <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
@@ -511,7 +494,7 @@ export function MediaBin({
               </div>
             )}
             <div className="editor-lib-grid">
-              {libItems.filter((i) => i.kind === "audio" || libProvider === "freesound" || libProvider === "jamendo").map((item) => (
+              {libItems.filter((i) => i.kind === "audio").map((item) => (
                 <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
                   const url = item.preview_url || item.source_url || "";
                   e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
@@ -551,12 +534,22 @@ export function MediaBin({
                 </div>
               </div>
             )}
+            {mediaCaps && ((libProvider === "freesound" && !mediaCaps.freesound_configured) || (libProvider === "jamendo" && !mediaCaps.jamendo_configured)) && (
+              <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
+                {libProvider === "freesound"
+                  ? "Для Freesound нужен ACF_FREESOUND_API_KEY в .env (после изменения перезапустите backend)."
+                  : "Для Jamendo нужен ACF_JAMENDO_CLIENT_ID в .env (после изменения перезапустите backend)."}
+                {" "}Wikimedia работает без ключа.
+              </div>
+            )}
 
           </div>
+          {notice && <div className="editor-lrc-notice editor-spaced">{notice}</div>}
+          {shownError && <div className="editor-lrc-error editor-spaced" role="alert">{shownError}</div>}
 <AssetLibraryPanel
             projectId={projectId}
             categories={AUDIO_LIBRARY_CATEGORIES}
-            title="Манифест-каталог (опционально)"
+            title="Библиотека ассетов (манифест-каталог)"
             onImported={handleLibraryImported}
           />
 
@@ -609,37 +602,17 @@ export function MediaBin({
           </div>
 
           <div className="editor-import-box">
-            <div className="editor-section-title">Библиотека медиа (Wikimedia / Freesound / Jamendo)</div>
+            <div className="editor-section-title">Библиотека Wikimedia (видео / фото, без ключа)</div>
             <div className="editor-import-row">
-              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: city night, whoosh, ambient)" />
-              <select value={libProvider} onChange={(e) => setLibProvider(e.target.value as "wikimedia"|"freesound"|"jamendo")}>
-                <option value="wikimedia">Wikimedia</option>
-                <option value="freesound">Freesound (SFX)</option>
-                <option value="jamendo">Jamendo (Music)</option>
+              <input value={libQuery} onChange={(e) => setLibQuery(e.target.value)} placeholder="Поиск (например: city night, nature, sunset)" />
+              <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
+                <option value="video">Видео</option>
+                <option value="image">Фото</option>
               </select>
-              {libProvider === "freesound" && (
-                <select value={libLicense} onChange={(e) => setLibLicense(e.target.value as any)}>
-                  <option value="any">Любая лицензия</option>
-                  <option value="cc0">CC0</option>
-                  <option value="cc-by">CC-BY</option>
-                  <option value="cc-by-nc">CC-BY-NC</option>
-                </select>
-              )}
-              {libProvider === "wikimedia" && (
-                <select value={libKind} onChange={(e) => setLibKind(e.target.value as "video"|"image")}>
-                  <option value="video">Видео</option>
-                  <option value="image">Фото</option>
-                </select>
-              )}
-              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch()}>{libLoading ? "..." : "Найти"}</button>
+              <button type="button" className="editor-chip-btn" disabled={libLoading || !libQuery.trim()} onClick={() => void handleLibrarySearch({ provider: "wikimedia", kind: libKind })}>{libLoading ? "..." : "Найти"}</button>
             </div>
-            {previewUrl && (
-              <div style={{marginBottom:8}}>
-                <audio controls autoPlay src={previewUrl} style={{width:"100%", height:28}} onEnded={() => setPreviewUrl(null)} />
-              </div>
-            )}
             <div className="editor-lib-grid">
-              {libItems.map((item) => (
+              {libItems.filter((i) => i.kind === "video" || i.kind === "image").map((item) => (
                 <div key={`${item.provider}-${item.id}`} className="editor-lib-card" draggable onDragStart={(e) => {
                   const url = item.preview_url || item.source_url || "";
                   e.dataTransfer.setData("application/x-acf-library-item", JSON.stringify({ url, kind: item.kind, name: item.title }));
@@ -761,7 +734,7 @@ export function MediaBin({
           <AssetLibraryPanel
             projectId={projectId}
             categories={EFFECTS_LIBRARY_CATEGORIES}
-            title="Манифест-каталог (опционально)"
+            title="Библиотека ассетов (манифест-каталог)"
             onImported={handleLibraryImported}
           />
           <div className="editor-placeholder-card editor-placeholder-muted">Каталог эффектов/переходов (скелет). Сюда можно подключать внешние библиотеки.</div>
@@ -801,7 +774,7 @@ export function MediaBin({
           <AssetLibraryPanel
             projectId={projectId}
             categories={FONTS_LIBRARY_CATEGORIES}
-            title="Манифест-каталог (опционально)"
+            title="Библиотека ассетов (манифест-каталог)"
             onImported={handleLibraryImported}
           />
 

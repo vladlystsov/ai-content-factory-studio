@@ -22,6 +22,32 @@ def test_settings_require_auth(tmp_path: Path) -> None:
         assert client.get("/api/settings/logs/export").status_code == 401
 
 
+def test_effective_settings_reports_media_capabilities_without_secrets(
+    tmp_path: Path,
+) -> None:
+    with fake_client(
+        tmp_path / "ws",
+        freesound_api_key="fs-secret",
+        jamendo_client_id=None,
+        google_fonts_api_key="fonts-secret",
+        asset_manifest_url="https://library.test/manifest.json",
+        comfyui_base_url=None,
+    ) as (client, _oauth, _drive):
+        _login(client)
+        response = client.get("/api/settings/effective")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        caps = body["capabilities"]
+        assert caps["freesound_configured"] is True
+        assert caps["jamendo_configured"] is False
+        assert caps["google_fonts_configured"] is True
+        assert caps["asset_manifest_configured"] is True
+        assert caps["comfyui_configured"] is False
+        serialized = json.dumps(body)
+        assert "fs-secret" not in serialized
+        assert "fonts-secret" not in serialized
+
+
 def test_settings_overrides_apply_and_reset(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     with fake_client(

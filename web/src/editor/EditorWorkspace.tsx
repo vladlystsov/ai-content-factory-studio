@@ -600,6 +600,20 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
 
+  const mainAudioGainAt = (sec: number): number => {
+    const edlAudio = bundle?.edl?.audio as any;
+    const vol = Math.max(0, Math.min(4, Number(edlAudio?.volume ?? 1)));
+    const fadeIn = Math.max(0, Number(edlAudio?.fade_in ?? 0));
+    const fadeOut = Math.max(0, Number(edlAudio?.fade_out ?? 0));
+    const start = Number(edlAudio?.timeline_start ?? 0);
+    const local = Math.max(0, sec - start);
+    const dur = Math.max(0.001, Number(edlAudio?.timeline_end ?? duration) - start);
+    let gain = vol;
+    if (fadeIn > 0) gain *= clamp(local / fadeIn, 0, 1);
+    if (fadeOut > 0) gain *= clamp((dur - local) / fadeOut, 0, 1);
+    return clamp(gain, 0, 1);
+  };
+
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
@@ -607,39 +621,41 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const muted = !useSeparateAudio || tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio"));
     a.muted = muted;
     if (!useSeparateAudio) { a.pause(); return; }
-    if (Math.abs(a.currentTime - playhead) > 0.35) {
-      try { a.currentTime = clamp(playhead, 0, duration); } catch { /* ignore */ }
+    const target = clamp(playhead, 0, duration);
+    if (a.ended || Math.abs(a.currentTime - target) > 0.35) {
+      try { a.currentTime = target; } catch { /* ignore */ }
     }
-    const edlAudio = bundle?.edl?.audio as any;
-    const vol = Math.max(0, Math.min(4, Number(edlAudio?.volume ?? 1)));
-    const fadeIn = Math.max(0, Number(edlAudio?.fade_in ?? 0));
-    const fadeOut = Math.max(0, Number(edlAudio?.fade_out ?? 0));
-    const local = Math.max(0, playhead - Number(edlAudio?.timeline_start ?? 0));
-    const dur = Math.max(0.001, Number(edlAudio?.timeline_end ?? duration) - Number(edlAudio?.timeline_start ?? 0));
-    let gain = vol;
-    if (fadeIn > 0) gain *= clamp(local / fadeIn, 0, 1);
-    if (fadeOut > 0) gain *= clamp((dur - local) / fadeOut, 0, 1);
-    a.volume = clamp(gain, 0, 1);
+    a.volume = mainAudioGainAt(playhead);
   }, [playhead, tracks, items, duration, previewMode, renderedVideoUrl, bundle?.edl?.audio]);
 
   // Playback sync (single source of truth = video element when present)
   useEffect(() => {
     const v = videoRef.current;
     const a = audioRef.current;
+    const useSeparateAudio = !(previewMode === "render" && renderedVideoUrl);
     if (playing) {
-      if (a && (a.ended || (a.currentTime >= Math.max(0, (a.duration || 0) - 0.05) && (a.duration || 0) > 0))) {
-        try { a.currentTime = 0; } catch { /* ignore */ }
+      if (a && useSeparateAudio) {
+        if (a.ended) { try { a.currentTime = 0; } catch { /* ignore */ } }
+        void a.play().catch(() => undefined);
+      } else {
+        a?.pause();
       }
-      if (v && (v.ended || (v.currentTime >= Math.max(0, (v.duration || 0) - 0.05) && (v.duration || 0) > 0 && (previewMode === "render" && !!renderedVideoUrl)))) {
-        try { v.currentTime = 0; } catch { /* ignore */ }
+      if (v) {
+        if (v.ended) {
+          const seg = segments.find((s) => playheadRef.current >= s.timeline_start && playheadRef.current < s.timeline_end) ?? segments[0];
+          try {
+            v.currentTime = previewMode === "render" && renderedVideoUrl
+              ? clamp(playheadRef.current, 0, duration)
+              : Math.max(0, (seg?.in ?? 0) + Math.max(0, playheadRef.current - (seg?.timeline_start ?? 0)));
+          } catch { /* ignore */ }
+        }
+        void v.play().catch(() => undefined);
       }
-      void v?.play().catch(() => undefined);
-      void a?.play().catch(() => undefined);
     } else {
       v?.pause();
       a?.pause();
     }
-  }, [playing, previewMode, renderedVideoUrl]);
+  }, [playing, previewMode, renderedVideoUrl, audioUrl]);
 
   // Sync extra audio tracks (preview support; basic fades/volume)
   useEffect(() => {
@@ -649,7 +665,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       if (!el) continue;
       const active = useSeparateAudio && playing && playhead >= ex.start && playhead < ex.end;
       const local = Math.max(0, playhead - ex.start);
-      const want = ex.inSec + local;
+      const want = Math.min(ex.outSec, ex.inSec + local);
       if (Math.abs((el.currentTime || 0) - want) > 0.35) {
         try { el.currentTime = Math.max(0, want); } catch { /* ignore */ }
       }
@@ -791,6 +807,73 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const want = (seg.in ?? 0) + Math.max(0, next - seg.timeline_start);
       try { v.currentTime = Math.max(0, want); } catch { /* ignore */ }
     }
+  };
+
+  const startPlaybackAt = (sec: number, opts?: { restart?: boolean }): void => {
+    const useSeparateAudio = !(previewMode === "render" && renderedVideoUrl);
+    const maxT = Math.max(duration, timelineDuration);
+    const target = clamp(sec, 0, maxT);
+    commitPlayhead(target, true);
+    const a = audioRef.current;
+    if (a) {
+      const muted = !useSeparateAudio || tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio"));
+      a.muted = muted;
+      if (!useSeparateAudio) {
+        a.pause();
+      } else {
+        const audioTarget = clamp(target, 0, (a.duration && Number.isFinite(a.duration) ? a.duration : target));
+        if (a.ended || opts?.restart || Math.abs(a.currentTime - audioTarget) > 0.25) {
+          try { a.currentTime = audioTarget; } catch { /* ignore */ }
+        }
+        a.volume = mainAudioGainAt(target);
+        void a.play().catch(() => undefined);
+      }
+    }
+    for (const ex of extraAudios) {
+      const el = extraAudioRefs.current[ex.id];
+      if (!el) continue;
+      const active = useSeparateAudio && target >= ex.start && target < ex.end;
+      if (!active) { el.pause(); continue; }
+      const local = Math.max(0, target - ex.start);
+      const want = ex.inSec + local;
+      if (el.ended || opts?.restart || Math.abs((el.currentTime || 0) - want) > 0.25) {
+        try { el.currentTime = Math.max(0, want); } catch { /* ignore */ }
+      }
+      const dur = Math.max(0.001, ex.end - ex.start);
+      let gain = ex.volume;
+      if (ex.fadeIn > 0) gain *= clamp(local / ex.fadeIn, 0, 1);
+      if (ex.fadeOut > 0) gain *= clamp((dur - local) / ex.fadeOut, 0, 1);
+      el.muted = tracks.some((t) => t.muted && items.some((it) => it.trackId === t.id && it.kind === "audio" && it.assetId === ex.assetId));
+      el.volume = clamp(gain, 0, 1);
+      void el.play().catch(() => undefined);
+    }
+    const v = videoRef.current;
+    if (v) {
+      if (previewMode === "render" && renderedVideoUrl) {
+        if (v.ended || opts?.restart || Math.abs(v.currentTime - clamp(target, 0, duration)) > 0.25) {
+          try { v.currentTime = clamp(target, 0, duration); } catch { /* ignore */ }
+        }
+      } else {
+        const seg = segments.find((s) => target >= s.timeline_start && target < s.timeline_end) ?? segments[0];
+        if (seg) {
+          const want = Math.max(0, (seg.in ?? 0) + Math.max(0, target - seg.timeline_start));
+          if (v.ended || opts?.restart || Math.abs(v.currentTime - want) > 0.25) {
+            try { v.currentTime = want; } catch { /* ignore */ }
+          }
+        }
+      }
+      void v.play().catch(() => undefined);
+    }
+    setPlaying(true);
+  };
+
+  const handleTransportPlay = (): void => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    const atEnd = playheadRef.current >= duration - 0.05;
+    startPlaybackAt(atEnd ? 0 : playheadRef.current, { restart: atEnd });
   };
 
   async function handleBuildProxy(): Promise<void> {
@@ -1715,7 +1798,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             <div className="editor-transport-group" role="group" aria-label="Транспорт">
               <button type="button" className="editor-transport-btn" title="В начало" aria-label="В начало" onClick={() => seekTo(0)}><IconSkipStart /></button>
               <button type="button" className="editor-transport-btn" title="Предыдущий кадр" aria-label="Предыдущий кадр" onClick={() => seekTo(playhead - 1 / fps)}><IconStepBack /></button>
-              <button type="button" className="editor-transport-btn editor-transport-play" title={playing ? "Пауза" : "Играть"} aria-label={playing ? "Пауза" : "Играть"} onClick={() => { if (!playing && playhead >= duration - 0.05) seekTo(0); setPlaying((p) => !p); }}>{playing ? <IconPause /> : <IconPlay />}</button>
+              <button type="button" className="editor-transport-btn editor-transport-play" title={playing ? "Пауза" : "Играть"} aria-label={playing ? "Пауза" : "Играть"} onClick={handleTransportPlay}>{playing ? <IconPause /> : <IconPlay />}</button>
               <button type="button" className="editor-transport-btn" title="Следующий кадр" aria-label="Следующий кадр" onClick={() => seekTo(playhead + 1 / fps)}><IconStepForward /></button>
               <button type="button" className="editor-transport-btn" title="В конец" aria-label="В конец" onClick={() => seekTo(duration)}><IconSkipEnd /></button>
             </div>
@@ -2059,8 +2142,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                       if (dragItemRef.current) return;
                       const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
                       const t = ((e.clientX - rect.left) / Math.max(1, rect.width)) * timelineDuration;
-                      seekTo(t);
-                      setPlaying(true);
+                      startPlaybackAt(t);
                     }}
                   >
                     {trackItems.map((it) => {

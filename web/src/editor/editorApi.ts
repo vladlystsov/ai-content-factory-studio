@@ -637,10 +637,26 @@ export type LibraryItem = {
   tags?: string[];
 };
 
-export async function searchWikimedia(q: string, kind: "video" | "image" = "video", limit = 20): Promise<LibraryItem[]> {
+export async function searchWikimedia(q: string, kind: "video" | "image" | "audio" = "video", limit = 20): Promise<LibraryItem[]> {
   const params = new URLSearchParams({ q, kind, limit: String(limit) });
   const response = await jsonRequest<{ items: LibraryItem[] }>(`/api/library/wikimedia/search?${params.toString()}`);
   return response.items ?? [];
+}
+
+export type MediaCapabilities = {
+  freesound_configured: boolean;
+  jamendo_configured: boolean;
+  asset_manifest_configured: boolean;
+};
+
+export async function loadMediaCapabilities(): Promise<MediaCapabilities> {
+  const data = await jsonRequest<{ capabilities?: Partial<MediaCapabilities> }>("/api/settings/effective");
+  const caps = data.capabilities ?? {};
+  return {
+    freesound_configured: caps.freesound_configured === true,
+    jamendo_configured: caps.jamendo_configured === true,
+    asset_manifest_configured: caps.asset_manifest_configured === true,
+  };
 }
 
 export async function searchFreesound(q: string, limit = 20, license: "any"|"cc0"|"cc-by"|"cc-by-nc" = "any"): Promise<{ items: LibraryItem[]; error?: string }> {
