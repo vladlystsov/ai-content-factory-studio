@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -33,6 +34,48 @@ class LyricsTranscriber(Protocol):
 
 def _seconds_to_ms(value: float) -> int:
     return max(0, int(round(value * 1000)))
+
+
+def _whisper_repo_id(model_ref: str) -> str:
+    if "/" in model_ref:
+        return model_ref
+    try:
+        from faster_whisper.utils import _MODELS  # type: ignore
+
+        repo = _MODELS.get(model_ref)
+        if repo:
+            return str(repo)
+    except Exception:
+        pass
+    return f"Systran/faster-whisper-{model_ref}"
+
+
+def _hf_cache_roots(settings: Settings) -> list[Path]:
+    roots: list[Path] = [(settings.workspace_root / "models" / "faster-whisper").resolve()]
+    env_cache = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+    roots.append(Path(env_cache).expanduser() if env_cache else Path.home() / ".cache" / "huggingface" / "hub")
+    return roots
+
+
+def is_whisper_model_available(settings: Settings) -> bool:
+    """Check local model files only (no imports of ML deps and no network)."""
+    raw = (settings.whisper_model_path or "").strip()
+    if not raw:
+        return False
+    local = Path(raw)
+    for candidate in (
+        local,
+        settings.workspace_root / raw,
+        settings.workspace_root / "models" / "faster-whisper" / raw,
+    ):
+        if candidate.is_dir() and (candidate / "model.bin").is_file():
+            return True
+    cache_key = "models--" + _whisper_repo_id(raw).replace("/", "--")
+    for root in _hf_cache_roots(settings):
+        snapshots = root / cache_key / "snapshots"
+        if snapshots.is_dir() and any((snap / "model.bin").is_file() for snap in snapshots.iterdir()):
+            return True
+    return False
 
 
 def _make_document(
@@ -307,15 +350,27 @@ class FasterWhisperTranscriber:
         if model_path.exists():
             return WhisperModel(str(model_path), device=device, compute_type=compute_type, local_files_only=True)
 
-        # Treat as model name and use local cache only (no download during job).
+        # Treat as model name and use local caches only (no download during job).
         download_root = str((settings.workspace_root / "models" / "faster-whisper").resolve())
-        try:
-            return WhisperModel(model_ref, device=device, compute_type=compute_type, download_root=download_root, local_files_only=True)
-        except Exception as exc:
-            raise TranscribeUnavailable(
-                f"Локальная модель Whisper '{model_ref}' не найдена в {download_root}. "
-                "Скачайте/установите модель заранее (без автозагрузки в рантайме)."
-            ) from exc
+        last_exc: Exception | None = None
+        # First look in the workspace cache, then in the standard Hugging Face cache.
+        for cache_dir in (download_root, None):
+            kwargs = {"download_root": cache_dir} if cache_dir is not None else {}
+            try:
+                return WhisperModel(
+                    model_ref,
+                    device=device,
+                    compute_type=compute_type,
+                    local_files_only=True,
+                    **kwargs,
+                )
+            except Exception as exc:
+                last_exc = exc
+        raise TranscribeUnavailable(
+            f"Локальная модель Whisper '{model_ref}' не найдена в {download_root} "
+            "и в стандартном кэше Hugging Face. Скачайте/установите модель заранее "
+            "(без автозагрузки в рантайме)."
+        ) from last_exc
 
     def _transcribe_segments(self, inp: TranscribeInput, *, settings: Settings, beam_size: int = 5, temperature: float | list[float] = 0.0) -> list[dict[str, Any]]:
         model = self._load_model(settings)
@@ -422,6 +477,7 @@ class NBestWhisperTranscriber(FasterWhisperTranscriber):
 
     def transcribe(self, inp: TranscribeInput, *, settings: Settings) -> LyricsDocument:
         candidates: list[list[dict[str, Any]]] = []
+        last_exc: Exception | None = None
         # Candidate passes: deterministic beam first, then fallback temps (gives alternative hypotheses).
         configs = [
             {"beam_size": 5, "temperature": 0.0},
@@ -431,7 +487,11 @@ class NBestWhisperTranscriber(FasterWhisperTranscriber):
         for cfg in configs:
             try:
                 segs = self._transcribe_segments(inp, settings=settings, beam_size=int(cfg["beam_size"]), temperature=cfg["temperature"])
-            except Exception:
+            except TranscribeUnavailable:
+                # Missing model/decoder is fatal; retrying other beams cannot help.
+                raise
+            except Exception as exc:
+                last_exc = exc
                 continue
             if segs:
                 candidates.append(segs)
@@ -440,6 +500,8 @@ class NBestWhisperTranscriber(FasterWhisperTranscriber):
                 # if top two agree strongly, stop early
                 pass
         if not candidates:
+            if last_exc is not None:
+                raise TranscribeUnavailable(f"Whisper не смог распознать аудио: {last_exc}") from last_exc
             raise TranscribeUnavailable("Whisper не вернул распознанных строк. Проверьте модель/аудио.")
 
         # Pick best candidate by score.

@@ -128,7 +128,9 @@ def generate_lyrics(
 
 @router.get("/lyrics/transcribers")
 def list_lyrics_transcribers(settings: SettingsDep) -> dict[str, Any]:
-    has_model = bool((settings.whisper_model_path or "").strip())
+    from app.lyrics.transcribe import is_whisper_model_available
+
+    has_model = is_whisper_model_available(settings)
     return {
         "default": settings.lyrics_transcriber,
         "items": [
