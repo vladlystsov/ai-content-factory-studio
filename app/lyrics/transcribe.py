@@ -78,6 +78,107 @@ def is_whisper_model_available(settings: Settings) -> bool:
     return False
 
 
+def _split_long_lines(lines: list[LyricsLine], *, max_chars: int = 42, max_words: int = 7) -> list[LyricsLine]:
+    """Split overly long lyric lines into display-friendly chunks."""
+    if not lines:
+        return lines
+    out: list[LyricsLine] = []
+    for line in lines:
+        text = " ".join((line.text or "").split()).strip()
+        if not text:
+            out.append(line)
+            continue
+        words = [w for w in (line.words or []) if (w.text or "").strip()]
+        # Prefer word-timed splitting when word timings exist.
+        if len(words) > 1:
+            chunks: list[list[LyricsWord]] = []
+            cur: list[LyricsWord] = []
+            cur_chars = 0
+            for w in words:
+                token = str(w.text or "").strip()
+                if not token:
+                    continue
+                next_chars = cur_chars + (1 if cur else 0) + len(token)
+                if cur and (len(cur) >= max_words or next_chars > max_chars):
+                    chunks.append(cur)
+                    cur = [w]
+                    cur_chars = len(token)
+                else:
+                    cur.append(w)
+                    cur_chars = next_chars
+            if cur:
+                chunks.append(cur)
+            if len(chunks) <= 1:
+                out.append(line.model_copy(update={"text": text, "raw_text": line.raw_text or text}))
+                continue
+            for chunk in chunks:
+                chunk_text = " ".join(str(w.text or "").strip() for w in chunk).strip()
+                start = int(chunk[0].start_ms)
+                end = int(chunk[-1].end_ms)
+                if end <= start:
+                    end = start + 200
+                out.append(
+                    line.model_copy(
+                        update={
+                            "text": chunk_text,
+                            "raw_text": chunk_text,
+                            "start_ms": start,
+                            "end_ms": end,
+                            "words": [w.model_copy(update={"index": i}) for i, w in enumerate(chunk)],
+                        }
+                    )
+                )
+            continue
+
+        # Fallback: split by whitespace proportionally.
+        tokens = text.split()
+        if len(text) <= max_chars and len(tokens) <= max_words:
+            out.append(line.model_copy(update={"text": text, "raw_text": line.raw_text or text}))
+            continue
+        chunks_text: list[str] = []
+        cur_tokens: list[str] = []
+        cur_chars = 0
+        for token in tokens:
+            next_chars = cur_chars + (1 if cur_tokens else 0) + len(token)
+            if cur_tokens and (len(cur_tokens) >= max_words or next_chars > max_chars):
+                chunks_text.append(" ".join(cur_tokens))
+                cur_tokens = [token]
+                cur_chars = len(token)
+            else:
+                cur_tokens.append(token)
+                cur_chars = next_chars
+        if cur_tokens:
+            chunks_text.append(" ".join(cur_tokens))
+        if len(chunks_text) <= 1:
+            out.append(line.model_copy(update={"text": text, "raw_text": line.raw_text or text}))
+            continue
+        total = max(1, sum(len(c) for c in chunks_text))
+        start = int(line.start_ms)
+        end = int(line.end_ms)
+        span = max(len(chunks_text) * 200, end - start)
+        cursor = start
+        for i, chunk_text in enumerate(chunks_text):
+            if i == len(chunks_text) - 1:
+                chunk_end = end if end > cursor else cursor + 200
+            else:
+                chunk_end = cursor + max(200, int(span * (len(chunk_text) / total)))
+            if chunk_end <= cursor:
+                chunk_end = cursor + 200
+            out.append(
+                line.model_copy(
+                    update={
+                        "text": chunk_text,
+                        "raw_text": chunk_text,
+                        "start_ms": cursor,
+                        "end_ms": chunk_end,
+                        "words": [],
+                    }
+                )
+            )
+            cursor = chunk_end
+    return out
+
+
 def _normalize_line_timings(
     lines: list[LyricsLine], *, duration_ms: int | None = None
 ) -> list[LyricsLine]:
@@ -134,10 +235,11 @@ def _make_document(
     source: str,
     raw_text: str | None = None,
 ) -> LyricsDocument:
-    text = raw_text if raw_text is not None else "\n".join(line.text for line in lines)
     src = source if source in {"whisper", "aligned", "manual", "imported"} else "manual"
+    prepared = _split_long_lines(lines)
     duration_ms = _seconds_to_ms(inp.duration_sec) if inp.duration_sec else None
-    normalized = _normalize_line_timings(lines, duration_ms=duration_ms)
+    normalized = _normalize_line_timings(prepared, duration_ms=duration_ms)
+    text = raw_text if raw_text is not None else "\n".join(line.text for line in normalized)
     return LyricsDocument(
         schema_version=1,
         document_id=f"lyrics-{inp.track_id}",

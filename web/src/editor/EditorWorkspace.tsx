@@ -1006,6 +1006,75 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const raw = e.dataTransfer.getData("application/x-acf-asset");
     const subRaw = e.dataTransfer.getData("application/x-acf-sub");
     const libRaw = e.dataTransfer.getData("application/x-acf-library-item");
+    const textRaw = e.dataTransfer.getData("application/x-acf-text");
+    const effectRaw = e.dataTransfer.getData("application/x-acf-effect");
+
+    if (textRaw) {
+      try {
+        const payload = JSON.parse(textRaw) as { name?: string; sample?: string };
+        if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+        const start = ratio * duration;
+        const end = clamp(start + 2, start + 0.2, Math.max(duration, timelineDuration));
+        const text = (payload.name || payload.sample || "Текст").trim() || "Текст";
+        const bundleL = await getTrackLyrics(trackId).catch(() => null);
+        const base = bundleL?.lyrics;
+        if (base) {
+          const newLine = {
+            index: base.lines.length,
+            start_ms: Math.round(start * 1000),
+            end_ms: Math.round(end * 1000),
+            text,
+            raw_text: text,
+            confidence: 1,
+            flags: ["manual"],
+            words: [{ index: 0, start_ms: Math.round(start * 1000), end_ms: Math.round(end * 1000), text, confidence: 1 }],
+          } as any;
+          const nextLines = [...base.lines, newLine].sort((a: any,b: any)=>a.start_ms-b.start_ms).map((l: any,i: number)=>({ ...l, index: i }));
+          await saveTrackLyrics(trackId, { ...base, lines: nextLines } as any);
+          setDropNotice(`Текст добавлен как субтитр: ${text}`);
+          onChanged?.();
+          refresh();
+        } else {
+          setPreview((prev) => {
+            const cur = prev ?? { edl: bundle?.edl as any, subtitle_events: [], proxy_urls: {}, audio_url: audioUrl };
+            return { ...cur, subtitle_events: [...(cur.subtitle_events ?? []), { start, end, text }].sort((a,b)=>a.start-b.start) };
+          });
+          setDropNotice("Текст добавлен в превью (сохраните lyrics для постоянного хранения).");
+        }
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось добавить текст");
+      }
+      return;
+    }
+
+    if (effectRaw) {
+      try {
+        const payload = JSON.parse(effectRaw) as { name?: string };
+        const name = (payload.name || "Effect").trim() || "Effect";
+        if (!trackId || !bundleRef.current?.edl) { setDropNotice(`Эффект ${name}: откройте/создайте EDL, затем перетащите снова.`); return; }
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+        const start = ratio * duration;
+        const end = clamp(start + 1.5, start + 0.2, Math.max(duration, timelineDuration));
+        const next = {
+          ...bundleRef.current,
+          edl: {
+            ...bundleRef.current.edl,
+            overlays: [...((bundleRef.current.edl as any).overlays ?? []), { type: "effect", name, start, end, track: trackLaneId }],
+          },
+        } as any;
+        setBundle(next); bundleRef.current = next;
+        await ds.saveEdl(trackId, expandEdlToFit(next.edl));
+        setDropNotice(`Эффект ${name} добавлен на таймлайн.`);
+        onChanged?.();
+        refresh();
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось добавить эффект");
+      }
+      return;
+    }
 
     if (libRaw) {
       try {
@@ -2053,7 +2122,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                 </dl>
               </div>
             )}
-            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={onChanged} />}
+            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={() => { refresh(); onChanged?.(); }} />}
             {tab === "Style" && <StylePanel dataSource={ds} selectedPresetId={selectedPreset?.id ?? null} onSelectPreset={setSelectedPreset} refreshKey={refreshKey} onChanged={onChanged} />}
             {tab === "Footage" && <StoryboardPanel trackId={trackId} manifest={manifest} dataSource={ds} footage={footage} bundle={bundle} loading={edlLoading || resolvingTrack} error={edlError} onRefresh={refresh} onManifest={onManifest} onChanged={onChanged} />}
             {tab === "Render" && <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />}

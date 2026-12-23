@@ -704,7 +704,16 @@ export function MediaBin({
                 {name:'Жирный', sample:'Aa'},
                 {name:'Контур', sample:'Aa'},
               ].map((p)=> (
-                <div key={p.name} className="editor-recent-card" title={p.name}>
+                <div
+                  key={p.name}
+                  className="editor-recent-card"
+                  title={p.name}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-text", JSON.stringify({ name: p.name, sample: p.sample }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
+                >
                   <div className="editor-recent-thumb editor-recent-thumb-text"><span>{p.sample}</span></div>
                   <div className="editor-recent-name">{p.name}</div>
                   <div className="editor-recent-meta">text</div>
@@ -723,7 +732,16 @@ export function MediaBin({
             <div className="editor-section-title">Рекомендуемые эффекты</div>
             <div className="editor-recent-strip">
               {['Fade','Zoom','Blur','Glow','Shake','Slide'].map((name)=> (
-                <div key={name} className="editor-recent-card" title={name}>
+                <div
+                  key={name}
+                  className="editor-recent-card"
+                  title={name}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/x-acf-effect", JSON.stringify({ name }));
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
+                >
                   <div className="editor-recent-thumb editor-recent-thumb-effect"><span>FX</span></div>
                   <div className="editor-recent-name">{name}</div>
                   <div className="editor-recent-meta">effect</div>
