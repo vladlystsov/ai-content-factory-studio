@@ -2025,7 +2025,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             {tab === "Footage" && <StoryboardPanel trackId={trackId} manifest={manifest} dataSource={ds} footage={footage} bundle={bundle} loading={edlLoading || resolvingTrack} error={edlError} onRefresh={refresh} onManifest={onManifest} onChanged={onChanged} />}
             {tab === "Render" && <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />}
             {tab === "QA" && <QaPanel queue={renderQueue} dataSource={ds} onGotoTab={setTab} />}
-            {tab === "Promo" && <PromoPanel trackId={trackId} dataSource={ds} onChanged={onChanged} />}
+            {tab === "Promo" && <PromoPanel trackId={trackId} dataSource={ds} onChanged={onChanged} onRefresh={refresh} />}
           </div>
         </aside>
       </div>
