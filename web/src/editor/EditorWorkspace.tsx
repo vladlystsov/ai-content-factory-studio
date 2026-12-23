@@ -286,6 +286,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   useEffect(() => { previewRef.current = preview; }, [preview]);
   const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
   const [tab, setTab] = useState<string>("Свойства");
+
+  const [pendingTimelineNotice, setPendingTimelineNotice] = useState<string | null>(null);
+  const pendingLyricsRollbackRef = useRef<any | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [playing, setPlaying] = useState(false);
@@ -537,6 +540,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     : "";
   const previewVideoUrl = (previewMode === "render" && renderedVideoUrl) ? renderedVideoUrl : timelineVideoUrl;
 
+  const activeEffects = useMemo(() => {
+    const overlays = (((bundle?.edl as any)?.overlays ?? []) as any[]);
+    return overlays
+      .map((ov, i) => ({ i, name: String(ov?.name || "Effect"), start: Number(ov?.start ?? 0), end: Number(ov?.end ?? 0), track: String(ov?.track || "") }))
+      .filter((ov) => ov.end > ov.start && playhead >= ov.start && playhead < ov.end);
+  }, [bundle?.edl, playhead]);
+
   const activeOverlays = useMemo(() => {
     if (previewMode === "render" && renderedVideoUrl) return [];
     const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number }> = [];
@@ -591,8 +601,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const src = at.asset_id ? `/api/assets/${at.asset_id}/stream` : "";
       out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}`, assetId: at.asset_id, payload: { src, volume: at.volume ?? 1, fadeIn: at.fade_in ?? 0, fadeOut: at.fade_out ?? 0 } });
     }
+    const overlays = ((bundle?.edl as any)?.overlays ?? []) as any[];
+    for (let i = 0; i < overlays.length; i++) {
+      const ov = overlays[i] || {};
+      const start = Number(ov.start ?? 0);
+      const end = Number(ov.end ?? Math.max(start + 0.2, start + 1));
+      out.push({
+        id: `fx-${i}-${String(ov.name || "effect")}`,
+        kind: "video",
+        trackId: itemTrackMap[`fx-${i}`] ?? String(ov.track || "vtrack-0"),
+        start,
+        end: Math.min(duration, Math.max(start + 0.1, end)),
+        label: `FX: ${String(ov.name || "Effect")}`,
+        payload: { effect: ov },
+      } as any);
+    }
     return out;
-  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks, bundle?.edl?.audio]);
+  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks, bundle?.edl?.audio, (bundle?.edl as any)?.overlays]);
 
   const timelineDuration = useMemo(() => {
     const ends = items.map((it) => it.end);
@@ -1387,21 +1412,22 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       return;
     }
 
-    if (drag.kind === "subtitle" && trackId) {
+        if (drag.kind === "subtitle" && trackId) {
       const idx = parseInt(drag.id.replace("s-", ""), 10);
       const ev = (previewRef.current?.subtitle_events ?? [])[idx];
       if (!ev) return;
       try {
         const bundleL = await getTrackLyrics(trackId);
         const doc = bundleL.lyrics;
+        pendingLyricsRollbackRef.current = doc;
         const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
         if (line) {
           const nextLines = doc.lines.map((l) => {
             if (l.index !== line.index) return l;
             const start_ms = Math.round(ev.start * 1000);
             const end_ms = Math.round(ev.end * 1000);
-            const words = (l.words ?? []).length === 1
-              ? [{ ...l.words[0], start_ms, end_ms }]
+            const words = (l.words?.length ?? 0) <= 1
+              ? (l.text ? [{ index: 0, start_ms, end_ms, text: l.text, confidence: l.confidence ?? 1 }] : [])
               : (l.words ?? []).map((w) => {
                   const origSpan = Math.max(1, drag.origEnd - drag.origStart);
                   const relS = (w.start_ms / 1000 - drag.origStart) / origSpan;
@@ -1413,16 +1439,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             return { ...l, start_ms, end_ms, words };
           });
           await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-          setDropNotice("Тайминг субтитра сохранён.");
+          setPendingTimelineNotice("Субтитр перемещён в таймлайне. Можно применить или откатить назад в окне lyrics.");
+          setDropNotice("Тайминг субтитра изменён. В окне Lyrics доступны Применить/Откатить.");
           onChanged?.();
         }
-      } catch {
-        // keep local preview
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг субтитра");
       }
       return;
     }
-
-    if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
+if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const snapshot = dragSnapshotRef.current;
       dragSnapshotRef.current = null;
       const laneEl = (typeof document !== "undefined" ? document.elementsFromPoint(e.clientX, e.clientY) : [])
@@ -1842,6 +1868,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                   style={{ opacity: ov.opacity }}
                 />
               ))}
+              {activeEffects.length > 0 && (
+                <div style={{position:"absolute", inset:0, pointerEvents:"none", display:"flex", alignItems:"flex-start", justifyContent:"flex-end", padding:10}}>
+                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12}}>
+                    FX: {activeEffects.map((e) => e.name).join(", ")}
+                  </div>
+                </div>
+              )}
+              {activeEffects.some((e) => /blur/i.test(e.name)) && <div style={{position:"absolute", inset:0, backdropFilter:"blur(4px)", pointerEvents:"none"}} />}
+              {activeEffects.some((e) => /glow/i.test(e.name)) && <div style={{position:"absolute", inset:0, boxShadow:"inset 0 0 60px rgba(255,230,120,.45)", pointerEvents:"none"}} />}
+              {activeEffects.some((e) => /fade/i.test(e.name)) && <div style={{position:"absolute", inset:0, background:"rgba(0,0,0,.25)", pointerEvents:"none"}} />}
               {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
@@ -2122,7 +2158,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
                 </dl>
               </div>
             )}
-            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={() => { refresh(); onChanged?.(); }} />}
+            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={() => { refresh(); onChanged?.(); }} pendingTimelineNotice={pendingTimelineNotice} onApplyPendingTimeline={() => { pendingLyricsRollbackRef.current = null; setPendingTimelineNotice(null); }} onRollbackPendingTimeline={() => { void (async () => { if (!trackId || !pendingLyricsRollbackRef.current) { setPendingTimelineNotice(null); return; } try { await saveTrackLyrics(trackId, pendingLyricsRollbackRef.current); pendingLyricsRollbackRef.current = null; setPendingTimelineNotice(null); refresh(); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось откатить таймкоды"); } })(); }} />}
             {tab === "Style" && <StylePanel dataSource={ds} selectedPresetId={selectedPreset?.id ?? null} onSelectPreset={setSelectedPreset} refreshKey={refreshKey} onChanged={onChanged} />}
             {tab === "Footage" && <StoryboardPanel trackId={trackId} manifest={manifest} dataSource={ds} footage={footage} bundle={bundle} loading={edlLoading || resolvingTrack} error={edlError} onRefresh={refresh} onManifest={onManifest} onChanged={onChanged} />}
             {tab === "Render" && <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />}
