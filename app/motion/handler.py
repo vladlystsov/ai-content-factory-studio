@@ -199,7 +199,10 @@ def make_render_motion_overlay_handler(
                             "opacity": 1.0,
                         }
                     )
-                    # add as top overlay track
+                    # Replace a previous generated overlay instead of stacking duplicates.
+                    edl.video_tracks = [
+                        item for item in edl.video_tracks if item.name != "motion_overlay"
+                    ]
                     edl.video_tracks.append(VideoTrack(name="motion_overlay", segments=[overlay_seg]))
                     edl_path.write_text(json.dumps(edl.model_dump(mode="json", by_alias=True), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                     attached = True

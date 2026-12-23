@@ -8,6 +8,7 @@ export type PromoPanelProps = {
   trackId: string | null;
   dataSource: EditorDataSource;
   onChanged?: () => void;
+  onRefresh?: () => void;
 };
 
 const PLATFORMS = [
@@ -16,7 +17,7 @@ const PLATFORMS = [
   { value: "tiktok", label: "TikTok" },
 ];
 
-export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) {
+export function PromoPanel({ trackId, dataSource, onChanged, onRefresh }: PromoPanelProps) {
   const [promo, setPromo] = useState<PromoPlan | null>(null);
   const [promoMeta, setPromoMeta] = useState<PromoMeta | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,13 +80,16 @@ export function PromoPanel({ trackId, dataSource, onChanged }: PromoPanelProps) 
         if (job.status === "done") {
           const assetId = (job.result as any)?.overlay_asset_id;
           const attached = Boolean((job.result as any)?.attached_to_timeline);
-          setNotice(assetId
-            ? `Motion overlay готов (asset: ${assetId})${attached ? ", добавлен в таймлайн" : ""}.`
-            : "Motion overlay готов.");
+          setNotice(
+            assetId
+              ? `Motion overlay готов (asset: ${assetId})${attached ? ", добавлен в таймлайн как дорожка motion_overlay" : ""}.`
+              : "Motion overlay готов."
+          );
+          onRefresh?.();
           onChanged?.();
           break;
         }
-        if (job.status === "failed" || job.status === "canceled") {
+        if (job.status === "failed" || job.status === "cancelled") {
           throw new Error(String(job.error || `Job ${job.status}`));
         }
         await new Promise((r) => setTimeout(r, 1500));
