@@ -311,6 +311,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const extraAudioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const playheadRef = useRef(0);
   const lastPlayheadUiRef = useRef(0);
+  const lastVideoClockRef = useRef<number>(-1);
+  const lastVideoClockAtRef = useRef<number>(0);
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; startY: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r"; moved: boolean } | null>(null);
@@ -735,15 +737,42 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   useEffect(() => {
     if (!playing) return;
     if (previewMode === "render" && renderedVideoUrl) return;
-    // fallback timer for gaps / audio-only playback
-    if (previewVideoUrl && currentSegment) return;
+    // Fallback clock for gaps/audio-only playback and for cases where the base
+    // video exists but cannot advance (missing/undecodable source, hidden-base switch).
     playTimer.current = window.setInterval(() => {
+      const v = videoRef.current;
+      const hasVideoClock =
+        Boolean(previewVideoUrl && currentSegment) &&
+        Boolean(v) &&
+        !v!.paused &&
+        !v!.seeking &&
+        (v!.readyState ?? 0) >= 2;
+      if (hasVideoClock) {
+        const t = v!.currentTime ?? 0;
+        if (Math.abs(t - lastVideoClockRef.current) > 0.01) {
+          lastVideoClockRef.current = t;
+          lastVideoClockAtRef.current = Date.now();
+          return;
+        }
+        // Video looks "playing" but time is not advancing -> fall back to timer.
+        if (Date.now() - lastVideoClockAtRef.current < 700) return;
+      } else {
+        lastVideoClockRef.current = -1;
+        lastVideoClockAtRef.current = 0;
+      }
       const cur = playheadRef.current;
       const next = cur + 0.1;
-      if (next >= duration) { setPlaying(false); commitPlayhead(duration, true); return; }
+      if (next >= duration) {
+        setPlaying(false);
+        commitPlayhead(duration, true);
+        return;
+      }
       commitPlayhead(next);
     }, 100);
-    return () => { if (playTimer.current) window.clearInterval(playTimer.current); playTimer.current = null; };
+    return () => {
+      if (playTimer.current) window.clearInterval(playTimer.current);
+      playTimer.current = null;
+    };
   }, [playing, previewVideoUrl, currentSegment?.timeline_start, currentSegment?.asset_id, duration]);
 
   const commitPlayhead = (next: number, force = false) => {
@@ -932,21 +961,25 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   };
 
   const deleteTrack = async (id: string) => {
-    if (id === 'vtrack-0' || id === 'atrack-main' || id === 'strack-0') {
-      setDropNotice('Базовую дорожку нельзя удалить (можно скрыть).');
+    if (id === 'atrack-main' || id === 'strack-0') {
+      setDropNotice('??? ??????? ?????? ??????? (????? ??????).');
       return;
     }
     const vm = id.match(/^vtrack-(\d+)$/);
     if (vm && bundleRef.current?.edl && trackId) {
       const idx = parseInt(vm[1], 10);
       const edl = bundleRef.current.edl;
-      if (idx <= 0 || !edl.video_tracks[idx]) return;
+      if (!edl.video_tracks[idx]) return;
+      if (edl.video_tracks.length <= 1) {
+        setDropNotice('????? ???? ?? ???? ?????-???????.');
+        return;
+      }
       const vts = edl.video_tracks.filter((_, i) => i !== idx);
       const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
       setBundle(next); bundleRef.current = next;
-      setTracks((prev) => prev.filter((t) => t.id !== id));
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice('Дорожка удалена.'); onChanged?.(); refresh(); }
-      catch (err) { setDropNotice(err instanceof Error ? err.message : 'Не удалось сохранить EDL'); }
+      // Track ids shift after removal; refresh resyncs UI track list from EDL.
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice('??????? ???????.'); onChanged?.(); refresh(); }
+      catch (err) { setDropNotice(err instanceof Error ? err.message : '?? ??????? ????????? EDL'); }
       return;
     }
     const am = id.match(/^atrack-(\d+)$/);
