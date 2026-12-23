@@ -551,14 +551,12 @@ export function MediaBin({
                 </div>
               </div>
             )}
-            <div className="editor-placeholder-muted" style={{fontSize:11, marginTop:8}}>
-              Freesound: нужен ACF_FREESOUND_API_KEY. Jamendo: ACF_JAMENDO_CLIENT_ID. Wikimedia — без ключа. После изменения .env перезапустите backend.
-            </div>
+
           </div>
 <AssetLibraryPanel
             projectId={projectId}
             categories={AUDIO_LIBRARY_CATEGORIES}
-            title="Библиотека ассетов: звуки и эффекты"
+            title="Манифест-каталог (опционально)"
             onImported={handleLibraryImported}
           />
 
@@ -763,7 +761,7 @@ export function MediaBin({
           <AssetLibraryPanel
             projectId={projectId}
             categories={EFFECTS_LIBRARY_CATEGORIES}
-            title="Библиотека ассетов: эффекты"
+            title="Манифест-каталог (опционально)"
             onImported={handleLibraryImported}
           />
           <div className="editor-placeholder-card editor-placeholder-muted">Каталог эффектов/переходов (скелет). Сюда можно подключать внешние библиотеки.</div>
@@ -803,7 +801,7 @@ export function MediaBin({
           <AssetLibraryPanel
             projectId={projectId}
             categories={FONTS_LIBRARY_CATEGORIES}
-            title="Библиотека ассетов: шрифты"
+            title="Манифест-каталог (опционально)"
             onImported={handleLibraryImported}
           />
 

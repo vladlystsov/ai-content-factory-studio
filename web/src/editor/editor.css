@@ -2640,3 +2640,10 @@
 .editor-transport-btn{min-width:28px;height:28px;padding:0 6px;}
 .editor-transport-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
 .editor-transport-left{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+
+/* transport overflow fix */
+.editor-transport { overflow: hidden; }
+.editor-transport-left, .editor-transport-right { min-width: 0; flex-wrap: wrap; }
+.editor-transport-group { flex-wrap: wrap; gap: 4px; }
+.editor-timecode { white-space: nowrap; flex-shrink: 0; }
+.editor-speed { max-width: 72px; }

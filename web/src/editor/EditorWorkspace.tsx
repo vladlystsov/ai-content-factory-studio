@@ -626,9 +626,20 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   useEffect(() => {
     const v = videoRef.current;
     const a = audioRef.current;
-    if (playing) { void v?.play().catch(() => undefined); void a?.play().catch(() => undefined); }
-    else { v?.pause(); a?.pause(); }
-  }, [playing]);
+    if (playing) {
+      if (a && (a.ended || (a.currentTime >= Math.max(0, (a.duration || 0) - 0.05) && (a.duration || 0) > 0))) {
+        try { a.currentTime = 0; } catch { /* ignore */ }
+      }
+      if (v && (v.ended || (v.currentTime >= Math.max(0, (v.duration || 0) - 0.05) && (v.duration || 0) > 0 && (previewMode === "render" && !!renderedVideoUrl)))) {
+        try { v.currentTime = 0; } catch { /* ignore */ }
+      }
+      void v?.play().catch(() => undefined);
+      void a?.play().catch(() => undefined);
+    } else {
+      v?.pause();
+      a?.pause();
+    }
+  }, [playing, previewMode, renderedVideoUrl]);
 
   // Sync extra audio tracks (preview support; basic fades/volume)
   useEffect(() => {
