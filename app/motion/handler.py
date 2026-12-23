@@ -108,14 +108,16 @@ def make_render_motion_overlay_handler(
         if not remotion_dir.exists():
             raise RuntimeError("Папка remotion/ не найдена")
 
-        project_dir = projects.project_dir(user.id, project.id)
+        project_dir = projects.project_dir(user.id, project.id).resolve()
         out_dir = project_dir / "motion" / track.id
         out_dir.mkdir(parents=True, exist_ok=True)
         out_name = "motion_overlay.webm" if format_name == "webm" else "motion_overlay.mp4"
-        out_path = out_dir / out_name
-        props_path = project_dir / motion_rel
+        out_path = (out_dir / out_name).resolve()
+        props_path = (project_dir / motion_rel).resolve()
+        if not props_path.is_file():
+            raise RuntimeError(f"Remotion props JSON не найден: {props_path}")
 
-        # Prefer local remotion install to avoid accidental downloads.
+        # Remotion runs with cwd=remotion_dir, so all path arguments must be absolute.
         if (remotion_dir / "node_modules").exists():
             cmd = [npx, "--no-install", "remotion", "render", "src/index.ts", "ACFMotion", str(out_path), f"--props={props_path}"]
         else:
@@ -161,12 +163,13 @@ def make_render_motion_overlay_handler(
             .one_or_none()
         )
         if existing is None:
+            workspace_root = ctx.settings.workspace_root.resolve()
             asset = Asset(
                 project_id=project.id,
                 kind="video",
                 role="source",
                 original_name=out_name,
-                local_path=out_path.relative_to(project_dir).as_posix(),
+                local_path=out_path.relative_to(workspace_root).as_posix(),
                 sha256=sha,
                 size_bytes=len(data),
                 mime="video/webm" if format_name == "webm" else "video/mp4",
