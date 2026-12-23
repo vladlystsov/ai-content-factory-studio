@@ -78,6 +78,55 @@ def is_whisper_model_available(settings: Settings) -> bool:
     return False
 
 
+def _normalize_line_timings(
+    lines: list[LyricsLine], *, duration_ms: int | None = None
+) -> list[LyricsLine]:
+    """Clamp timings so LyricsDocument validation passes (sorted, <=50ms overlap)."""
+    if not lines:
+        return lines
+    out: list[LyricsLine] = []
+    last_end = 0
+    limit = max(0, int(duration_ms)) if duration_ms is not None else None
+    for idx, line in enumerate(lines):
+        start = int(line.start_ms)
+        end = int(line.end_ms)
+        if start < 0:
+            start = 0
+        if limit is not None:
+            start = min(start, limit)
+        # Allow at most 50ms overlap with previous line.
+        min_start = max(0, last_end - 50)
+        if start < min_start:
+            start = min_start
+        if limit is not None and start > limit:
+            start = limit
+        if end <= start:
+            end = start + 200
+        if limit is not None and end > limit:
+            end = limit
+            if end <= start:
+                start = max(0, end - 200)
+                if start < min_start:
+                    start = min_start
+                if end <= start:
+                    end = start + 1
+        if idx == len(lines) - 1 and limit is not None and end < limit and (limit - end) < 200:
+            # keep last line end near duration when reasonable
+            end = limit if limit > start else end
+
+        words: list[LyricsWord] = []
+        for wi, w in enumerate(line.words or []):
+            ws = min(max(int(w.start_ms), start), end)
+            we = min(max(int(w.end_ms), ws), end)
+            if we < ws:
+                we = ws
+            words.append(w.model_copy(update={"index": wi, "start_ms": ws, "end_ms": we}))
+
+        out.append(line.model_copy(update={"index": idx, "start_ms": start, "end_ms": end, "words": words}))
+        last_end = end
+    return out
+
+
 def _make_document(
     *,
     inp: TranscribeInput,
@@ -87,6 +136,8 @@ def _make_document(
 ) -> LyricsDocument:
     text = raw_text if raw_text is not None else "\n".join(line.text for line in lines)
     src = source if source in {"whisper", "aligned", "manual", "imported"} else "manual"
+    duration_ms = _seconds_to_ms(inp.duration_sec) if inp.duration_sec else None
+    normalized = _normalize_line_timings(lines, duration_ms=duration_ms)
     return LyricsDocument(
         schema_version=1,
         document_id=f"lyrics-{inp.track_id}",
@@ -96,7 +147,7 @@ def _make_document(
         version=1,
         raw_text=text,
         normalized_text=text,
-        lines=lines,
+        lines=normalized,
     )
 
 

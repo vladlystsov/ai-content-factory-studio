@@ -89,6 +89,28 @@ def test_faster_whisper_load_reports_missing_local_model(
         FasterWhisperTranscriber()._load_model(settings)
 
 
+def test_faster_whisper_normalizes_overlapping_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_segments(self: Any, inp: TranscribeInput, *, settings: Settings, beam_size: int, temperature: Any) -> list[dict[str, Any]]:
+        return [
+            {"start": 0.0, "end": 2.0, "text": "first line", "avg_logprob": -0.2, "words": []},
+            {"start": 1.8, "end": 3.0, "text": "second overlaps", "avg_logprob": -0.2, "words": []},
+            {"start": 2.9, "end": 4.0, "text": "third overlaps", "avg_logprob": -0.2, "words": []},
+        ]
+
+    monkeypatch.setattr(FasterWhisperTranscriber, "_transcribe_segments", fake_segments)
+    doc = FasterWhisperTranscriber().transcribe(
+        TranscribeInput(track_id="t1", audio_path=tmp_path / "a.wav", duration_sec=10.0, language="ru"),
+        settings=Settings(workspace_root=tmp_path),
+    )
+
+    assert [line.text for line in doc.lines] == ["first line", "second overlaps", "third overlaps"]
+    assert all(b.start_ms >= a.start_ms for a, b in zip(doc.lines, doc.lines[1:], strict=False))
+    assert all(b.start_ms >= a.end_ms - 50 for a, b in zip(doc.lines, doc.lines[1:], strict=False))
+    assert all(line.end_ms > line.start_ms for line in doc.lines)
+
+
 def test_nbest_whisper_does_not_hide_unavailable_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
