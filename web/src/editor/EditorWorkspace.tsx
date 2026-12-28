@@ -2091,11 +2091,36 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
   const [subTransform, setSubTransform] = useState({ x: 0, y: 0, scale: 1, rotate: 0 });
   const fxDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; overlayIndex:number } | null>(null);
+  const subTransformInitRef = useRef<string | null>(null);
+  const subTransformRef = useRef(subTransform);
+  useEffect(() => { subTransformRef.current = subTransform; }, [subTransform]);
+  useEffect(() => {
+    if (!trackId || !bundle?.edl) return;
+    if (subTransformInitRef.current === trackId) return;
+    const s = (bundle.edl as any)?.subtitles || {};
+    setSubTransform({
+      x: Number(s.offset_x ?? 0),
+      y: Number(s.offset_y ?? 0),
+      scale: Number(s.scale ?? 1),
+      rotate: Number(s.rotation ?? 0),
+    });
+    subTransformInitRef.current = trackId;
+  }, [trackId, bundle?.edl]);
   const subDragRef = useRef<null | { mode: "move" | "scale"; startX: number; startY: number; baseX: number; baseY: number; baseScale: number }>(null);
   useEffect(() => {
     setSubTransform({ x: 0, y: 0, scale: 1, rotate: 0 });
   }, [activeSubtitleItemId]);
   const subtitleScalePct = Math.round(((style.font_size * subTransform.scale) / Math.max(1, DEFAULT_STYLE.font_size)) * 100);
+
+  const persistSubtitleTransform = async (next: {x:number;y:number;scale:number;rotate:number}) => {
+    if (!trackId || !bundleRef.current?.edl) return;
+    const cur = bundleRef.current as any;
+    const edl = { ...cur.edl, subtitles: { ...(cur.edl.subtitles || {}), offset_x: next.x, offset_y: next.y, scale: next.scale, rotation: next.rotate } };
+    const nextBundle = { ...cur, edl };
+    setBundle(nextBundle, { history: false }); bundleRef.current = nextBundle;
+    try { await ds.saveEdl(trackId, expandEdlToFit(edl)); onChanged?.(); }
+    catch { /* keep local */ }
+  };
 
   const beginSubtitleMove = (event: React.PointerEvent<HTMLSpanElement>) => {
     if (!subtitleSelected) return;
@@ -2111,6 +2136,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       subDragRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      void persistSubtitleTransform(subTransformRef.current);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -2134,6 +2160,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       subDragRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      void persistSubtitleTransform(subTransformRef.current);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -2295,7 +2322,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
                   bottom: `${Math.max(8, style.safe_bottom * 100)}%`,
-                  transform: `translate(${subTransform.x}px, ${subTransform.y}px)`,
+                  transform: `translate(${subTransform.x}px, ${subTransform.y}px) rotate(${subTransform.rotate}deg)`,
+                  transformOrigin: "center bottom",
                 }}>
                   <span
                     className={"editor-sub-box" + (subtitleSelected ? " is-selected" : "")}
@@ -2447,6 +2475,35 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                           onChanged?.();
                         } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг"); }
                       }}>Сохранить тайминг</button>
+                    )}
+                    {selectedItem.kind === "subtitle" && (
+                      <>
+                        <label className="editor-prop-row"><span>Sub X</span>
+                          <input type="number" step="1" value={Math.round(subTransform.x)} onChange={(e) => {
+                            const next = { ...subTransformRef.current, x: Number(e.target.value || 0) };
+                            setSubTransform(next); void persistSubtitleTransform(next);
+                          }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Sub Y</span>
+                          <input type="number" step="1" value={Math.round(subTransform.y)} onChange={(e) => {
+                            const next = { ...subTransformRef.current, y: Number(e.target.value || 0) };
+                            setSubTransform(next); void persistSubtitleTransform(next);
+                          }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Sub Scale</span>
+                          <input type="number" step="0.05" min={0.2} max={4} value={Number(subTransform.scale).toFixed(2)} onChange={(e) => {
+                            const next = { ...subTransformRef.current, scale: clamp(Number(e.target.value || 1), 0.2, 4) };
+                            setSubTransform(next); void persistSubtitleTransform(next);
+                          }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Sub Rotate</span>
+                          <input type="number" step="1" min={-180} max={180} value={Math.round(subTransform.rotate)} onChange={(e) => {
+                            const next = { ...subTransformRef.current, rotate: clamp(Number(e.target.value || 0), -180, 180) };
+                            setSubTransform(next); void persistSubtitleTransform(next);
+                          }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { const next = { x:0,y:0,scale:1,rotate:0 }; setSubTransform(next); void persistSubtitleTransform(next); }}>Сбросить transform субтитров</button>
+                      </>
                     )}
                     {selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null && (
                       <>
