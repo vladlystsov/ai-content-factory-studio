@@ -1583,13 +1583,29 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
 
       if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
       try {
-        const edl = expandEdlToFit(bundleRef.current.edl);
-        if (edl !== bundleRef.current.edl) {
-          const next = { ...bundleRef.current, edl };
+        if (rippleDrag && drag.mode === "move" && it && it.videoTrackIndex != null && it.videoSegmentIndex != null && bundleRef.current?.edl) {
+          const cur = bundleRef.current as any;
+          const ti = it.videoTrackIndex;
+          const segIndex = it.videoSegmentIndex;
+          const vt = cur.edl.video_tracks?.[ti];
+          const seg: any = vt?.segments?.[segIndex];
+          const delta = seg ? (Number(seg.timeline_start) - drag.origStart) : 0;
+          if (vt && seg && Math.abs(delta) > 0.001) {
+            const segs = vt.segments.map((s:any, i:number) => i <= segIndex ? s : ({ ...s, timeline_start: Math.max(0, Number(s.timeline_start) + delta), timeline_end: Math.max(0.1, Number(s.timeline_end) + delta) }));
+            const nextTracks = [...cur.edl.video_tracks];
+            nextTracks[ti] = { ...vt, segments: segs };
+            const nextB = { ...cur, edl: { ...cur.edl, video_tracks: nextTracks } as any };
+            setBundle(nextB as any, { history: false }); bundleRef.current = nextB as any;
+          }
+        }
+        const curB: any = bundleRef.current;
+        const edl = expandEdlToFit(curB.edl);
+        if (edl !== curB.edl) {
+          const next = { ...curB, edl };
           setBundle(next, { history: false }); bundleRef.current = next;
         }
         await ds.saveEdl(trackId, edl);
-        setDropNotice("Видео-сегмент сохранён в EDL.");
+        setDropNotice(rippleDrag && drag.mode === "move" ? "Видео-сегмент перемещён (ripple)." : "Видео-сегмент обновлён в EDL.");
         onChanged?.();
       } catch (err) {
         setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
