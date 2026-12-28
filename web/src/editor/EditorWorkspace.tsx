@@ -321,6 +321,15 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [previewMode, setPreviewMode] = useState<"timeline" | "render">("timeline");
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [rippleDrag, setRippleDrag] = useState(false);
+
+  const [ctxMenu, setCtxMenu] = useState<{x:number;y:number;itemId:string} | null>(null);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('scroll', close, true); };
+  }, [ctxMenu]);
   const [beatTimes, setBeatTimes] = useState<number[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -642,6 +651,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   }, [duration, items]);
 
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
+  const selectedItemRef = useRef<any>(null);
+  selectedItemRef.current = selectedItem;
   const activeVideoTransform = useMemo(() => {
     const tracks = bundle?.edl?.video_tracks ?? [];
     // Prefer selected segment
@@ -2466,6 +2477,25 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           </div>
           {proxyNotice && <div className="editor-lrc-notice">{proxyNotice}</div>}
           {proxyError && <div className="editor-lrc-error" role="alert">{proxyError}</div>}
+          {ctxMenu && (
+            <div
+              style={{position:'fixed', left:ctxMenu.x, top:ctxMenu.y, zIndex:9999, background:'#1f2937', color:'#fff', border:'1px solid rgba(255,255,255,.15)', borderRadius:8, padding:6, minWidth:180, boxShadow:'0 8px 24px rgba(0,0,0,.35)'}}
+              onClick={(e)=>e.stopPropagation()}
+              onContextMenu={(e)=>e.preventDefault()}
+            >
+              {[
+                {label:'Split (Playhead)', action: () => { setSelectedItemId(ctxMenu.itemId); void splitSelectedAtPlayhead(); }},
+                {label:'Duplicate', action: () => { setSelectedItemId(ctxMenu.itemId); void duplicateSelectedItem(); }},
+                {label:'Delete', action: () => { setSelectedItemId(ctxMenu.itemId); void deleteSelectedItem(); }},
+                {label: rippleDrag ? 'Ripple: ON' : 'Ripple: OFF', action: () => { setRippleDrag((v)=>!v); }},
+              ].map((it) => (
+                <button key={it.label} type="button" style={{display:'block', width:'100%', textAlign:'left', background:'transparent', color:'#fff', border:'none', padding:'8px 10px', cursor:'pointer'}}
+                  onClick={() => { setCtxMenu(null); it.action(); }}>
+                  {it.label}
+                </button>
+              ))}
+            </div>
+          )}
           {dropNotice && <div className="editor-lrc-notice">{dropNotice}</div>}
         </section>
 
@@ -2780,14 +2810,61 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                       </>
                     )}
                     {selectedItem.kind === "audio" && (
-                      <label className="editor-prop-row"><span>Громкость (dB)</span>
-                        <input type="number" step="0.5" min={-60} max={12}
-                          value={gainToDb(getAudioVolume(selectedItem)).toFixed(1)}
-                          onChange={(e) => {
-                            const db = clamp(Number(e.target.value || 0), -60, 12);
-                            setAudioVolumeLocal(selectedItem, dbToGain(db));
-                          }} />
-                      </label>
+                      <>
+                        <label className="editor-prop-row"><span>Gain (dB)</span>
+                          <input type="number" step="0.5" min={-60} max={12}
+                            value={gainToDb(getAudioVolume(selectedItem)).toFixed(1)}
+                            onChange={(e) => {
+                              const db = clamp(Number(e.target.value || 0), -60, 12);
+                              setAudioVolumeLocal(selectedItem, dbToGain(db));
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Fade in (s)</span>
+                          <input type="number" step="0.1" min={0} max={10}
+                            value={Number(((selectedItem.id === 'a-primary' ? (bundle?.edl as any)?.audio : (bundle?.edl as any)?.audio_tracks?.[Number(String(selectedItem.id).replace('a-extra-',''))])?.fade_in) ?? 0).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 10);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                if (selectedItem.id === 'a-primary') {
+                                  const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, fade_in: v } as any } as any };
+                                  bundleRef.current = next as any; return next as any;
+                                }
+                                const idxA = Number(String(selectedItem.id).replace('a-extra-',''));
+                                const tracks = [ ...((((prev.edl as any).audio_tracks ?? []) as any[])) ];
+                                if (!tracks[idxA]) return prev;
+                                tracks[idxA] = { ...tracks[idxA], fade_in: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), audio_tracks: tracks } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Fade out (s)</span>
+                          <input type="number" step="0.1" min={0} max={10}
+                            value={Number(((selectedItem.id === 'a-primary' ? (bundle?.edl as any)?.audio : (bundle?.edl as any)?.audio_tracks?.[Number(String(selectedItem.id).replace('a-extra-',''))])?.fade_out) ?? 0).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 10);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                if (selectedItem.id === 'a-primary') {
+                                  const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, fade_out: v } as any } as any };
+                                  bundleRef.current = next as any; return next as any;
+                                }
+                                const idxA = Number(String(selectedItem.id).replace('a-extra-',''));
+                                const tracks = [ ...((((prev.edl as any).audio_tracks ?? []) as any[])) ];
+                                if (!tracks[idxA]) return prev;
+                                tracks[idxA] = { ...tracks[idxA], fade_out: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), audio_tracks: tracks } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                          if (!trackId || !bundleRef.current?.edl) return;
+                          try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Audio сохранён."); onChanged?.(); refresh(); }
+                          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                        }}>Сохранить audio</button>
+                      </>
                     )}
                     {selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && (
                       <>
@@ -3210,6 +3287,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                           onPointerMove={onItemPointerMove}
                           onPointerUp={(e) => void onItemPointerUp(e)}
                           onClick={(e) => { e.stopPropagation(); setSelectedItemId(it.id); setTab("Свойства"); }}
+                          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedItemId(it.id); setCtxMenu({ x: e.clientX, y: e.clientY, itemId: it.id }); }}
                         >
                           <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.label}</span>
