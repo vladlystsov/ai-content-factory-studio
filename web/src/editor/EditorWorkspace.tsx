@@ -1843,28 +1843,32 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           const doc = bundleL.lyrics;
           const targetStart = Math.round(ev.start * 1000);
           const targetEnd = Math.round(ev.end * 1000);
-          let removeIndex = -1;
-          for (let i = 0; i < doc.lines.length; i++) {
-            const line = doc.lines[i];
-            const sameText = (line.text || "").trim() === (ev.text || "").trim();
-            const close = Math.abs(line.start_ms - targetStart) < 800 && Math.abs(line.end_ms - targetEnd) < 1200;
-            if (sameText && close) { removeIndex = i; break; }
-            if (removeIndex < 0 && close) removeIndex = i;
-          }
-          if (removeIndex >= 0) {
-            const nextLines = doc.lines.filter((_, i) => i !== removeIndex);
-            await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-            setDropNotice("Субтитр удалён и сохранён в лирике.");
-            onChanged?.();
-            refresh();
-          } else {
-            setDropNotice("Субтитр удалён из превью (в лирике совпадение не найдено).");
-          }
-        } catch {
-          setDropNotice("Субтитр удалён из превью, но сохранить в лирику не удалось.");
+          const dur = Math.max(0, targetEnd - targetStart);
+          let removeIdx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - targetStart) < 300 && Math.abs(l.end_ms - targetEnd) < 300);
+          if (removeIdx < 0) removeIdx = idx;
+          const nextLines = doc.lines
+            .filter((_: any, i: number) => i !== removeIdx)
+            .map((l: any, i: number) => {
+              if (i < removeIdx) return l;
+              return {
+                ...l,
+                start_ms: Math.max(0, l.start_ms - dur),
+                end_ms: Math.max(200, l.end_ms - dur),
+                words: (l.words || []).map((w: any) => ({
+                  ...w,
+                  start_ms: Math.max(0, w.start_ms - dur),
+                  end_ms: Math.max(0, w.end_ms - dur),
+                })),
+              };
+            })
+            .map((l: any, i: number) => ({ ...l, index: i }));
+          await saveTrackLyrics(trackId, { ...doc, lines: nextLines } as any);
+          setDropNotice("Субтитр удалён (ripple).");
+          onChanged?.();
+          refresh();
+        } catch (err) {
+          setDropNotice(err instanceof Error ? err.message : "Не удалось удалить субтитр");
         }
-      } else {
-        setDropNotice("Субтитр удалён из превью.");
       }
       return;
     }
