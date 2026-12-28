@@ -1624,6 +1624,21 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип разрезан."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
+    if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-")) {
+      const overlays = [ ...((((bundle.edl as any).overlays ?? []) as any[])) ];
+      const idx = Number((selectedItem.payload as any)?.overlayIndex ?? parseInt(String(selectedItem.id).replace('fx-',''),10));
+      const ov = overlays[idx];
+      if (!ov) return;
+      const start = Number(ov.start ?? 0); const end = Number(ov.end ?? start);
+      if (ph <= start + 0.05 || ph >= end - 0.05) { setDropNotice("Поставьте playhead внутри эффекта для разреза."); return; }
+      const left = { ...ov, start, end: ph };
+      const right = { ...ov, start: ph, end };
+      overlays.splice(idx, 1, left, right);
+      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект разрезан."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
     if (selectedItem.kind === "audio" && String(selectedItem.id).startsWith("a-extra-")) {
       const idx = Number(String(selectedItem.id).replace("a-extra-", ""));
       const at = (bundle.edl.audio_tracks ?? [])[idx] as any;
@@ -1642,7 +1657,36 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио разрезано."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
-    setDropNotice("Разрез поддерживается для видео/аудио клипов.");
+    if (selectedItem.kind === "subtitle") {
+      const ev = (previewRef.current?.subtitle_events ?? [])[selectedItem.subtitleIndex ?? -1];
+      if (!ev) return;
+      if (ph <= ev.start + 0.05 || ph >= ev.end - 0.05) { setDropNotice("Поставьте playhead внутри субтитра для разреза."); return; }
+      try {
+        const bundleL = await getTrackLyrics(trackId);
+        const doc = bundleL.lyrics;
+        const lineIndex = selectedItem.subtitleIndex ?? doc.lines.findIndex((l) => Math.abs(l.start_ms - Math.round(ev.start * 1000)) < 800);
+        const line = doc.lines[lineIndex];
+        if (!line) return;
+        const midMs = Math.round(ph * 1000);
+        const words = [...(line.words ?? [])].sort((a,b)=>a.start_ms-b.start_ms);
+        let leftWords = words.filter((w) => w.end_ms <= midMs);
+        let rightWords = words.filter((w) => w.start_ms >= midMs);
+        const midWord = words.find((w) => w.start_ms < midMs && w.end_ms > midMs);
+        if (midWord) { leftWords = [...leftWords, { ...midWord, end_ms: midMs }]; rightWords = [{ ...midWord, start_ms: midMs }, ...rightWords]; }
+        const leftText = (leftWords.length ? leftWords.map(w=>w.text).join(" ") : line.text.slice(0, Math.max(1, Math.floor(line.text.length/2)))).trim();
+        const rightText = (rightWords.length ? rightWords.map(w=>w.text).join(" ") : line.text.slice(Math.max(1, Math.floor(line.text.length/2)))).trim();
+        if (!leftText || !rightText) { setDropNotice("Не удалось разделить текст субтитра."); return; }
+        const left = { ...line, end_ms: midMs, text: leftText, raw_text: leftText, words: leftWords.map((w,i)=>({ ...w, index:i })) };
+        const right = { ...line, start_ms: midMs, text: rightText, raw_text: rightText, words: rightWords.map((w,i)=>({ ...w, index:i })) };
+        const nextLines = [...doc.lines];
+        nextLines.splice(lineIndex, 1, left as any, right as any);
+        await saveTrackLyrics(trackId, { ...doc, lines: nextLines.map((l:any,i:number)=>({ ...l, index:i })) } as any);
+        setDropNotice("Субтитр разрезан.");
+        onChanged?.(); refresh();
+      } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось разрезать субтитр"); }
+      return;
+    }
+    setDropNotice("Разрез поддерживается для видео/аудио/FX/субтитров.");
   };
 
   const duplicateSelectedItem = async () => {
@@ -1653,9 +1697,11 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const ov = overlays[idx];
       if (!ov) return;
       const dur = Math.max(0.2, Number(ov.end ?? 1) - Number(ov.start ?? 0));
-      const copy = { ...ov, start: Number(ov.end ?? 0), end: Number(ov.end ?? 0) + dur };
-      overlays.splice(idx + 1, 0, copy);
-      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays } as any };
+      const start = Number(ov.end ?? 0);
+      const copy = { ...ov, start, end: start + dur };
+      const shifted = overlays.map((o:any, i:number) => i <= idx ? o : ({ ...o, start: Number(o.start ?? 0) + dur, end: Number(o.end ?? 0) + dur }));
+      shifted.splice(idx + 1, 0, copy);
+      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays: shifted } as any };
       setBundle(next); bundleRef.current = next;
       try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект дублирован."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
@@ -1669,12 +1715,12 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const dur = Math.max(0.2, seg.timeline_end - seg.timeline_start);
       const copy = { ...seg, timeline_start: seg.timeline_end, timeline_end: seg.timeline_end + dur };
       const nextTracks = [...bundle.edl.video_tracks];
-      const segs = [...vt.segments];
+      const segs = vt.segments.map((s:any, i:number) => i <= segIndex ? s : ({ ...s, timeline_start: s.timeline_start + dur, timeline_end: s.timeline_end + dur }));
       segs.splice(segIndex + 1, 0, copy as any);
       nextTracks[ti] = { ...vt, segments: segs };
       const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } as any };
       setBundle(next); bundleRef.current = next;
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип дублирован."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип дублирован (хвост сдвинут)."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "audio" && String(selectedItem.id).startsWith("a-extra-")) {
@@ -1686,10 +1732,11 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const tEnd = Number(at.timeline_end ?? (tStart + (Number(at.out) - Number(at.in))));
       const dur = Math.max(0.2, tEnd - tStart);
       const copy = { ...at, timeline_start: tEnd, timeline_end: tEnd + dur };
-      tracks.splice(idx + 1, 0, copy);
-      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: tracks } as any };
+      const shifted = tracks.map((t:any, i:number) => i <= idx ? t : ({ ...t, timeline_start: Number(t.timeline_start ?? 0) + dur, timeline_end: t.timeline_end == null ? null : Number(t.timeline_end) + dur }));
+      shifted.splice(idx + 1, 0, copy);
+      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: shifted } as any };
       setBundle(next); bundleRef.current = next;
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио дублировано."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио дублировано (хвост сдвинут)."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "subtitle") {
@@ -1698,14 +1745,18 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try {
         const bundleL = await getTrackLyrics(trackId);
         const doc = bundleL.lyrics;
-        const line = doc.lines[selectedItem.subtitleIndex ?? -1];
+        const lineIdx = selectedItem.subtitleIndex ?? -1;
+        const line = doc.lines[lineIdx];
         if (!line) return;
         const dur = Math.max(200, line.end_ms - line.start_ms);
         const copy = { ...line, start_ms: line.end_ms, end_ms: line.end_ms + dur, words: [] as any[] };
-        const nextLines = [...doc.lines];
-        nextLines.splice((selectedItem.subtitleIndex ?? 0) + 1, 0, copy as any);
+        const nextLines = doc.lines.map((l:any, i:number) => {
+          if (i <= lineIdx) return l;
+          return { ...l, start_ms: l.start_ms + dur, end_ms: l.end_ms + dur, words: (l.words || []).map((w:any)=>({ ...w, start_ms: w.start_ms + dur, end_ms: w.end_ms + dur })) };
+        });
+        nextLines.splice(lineIdx + 1, 0, copy as any);
         await saveTrackLyrics(trackId, { ...doc, lines: nextLines.map((l:any,i:number)=>({ ...l, index:i })) } as any);
-        setDropNotice("Субтитр дублирован."); onChanged?.(); refresh();
+        setDropNotice("Субтитр дублирован (последующие сдвинуты)."); onChanged?.(); refresh();
       } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось дублировать субтитр"); }
       return;
     }
