@@ -320,6 +320,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<"timeline" | "render">("timeline");
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [rippleDrag, setRippleDrag] = useState(false);
   const [beatTimes, setBeatTimes] = useState<number[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -1454,14 +1455,39 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
     if (drag.kind === "video" && String(drag.id).startsWith("fx-") && trackId && bundleRef.current?.edl) {
       try {
-        await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl));
-        setDropNotice("Эффект обновлён на таймлайне.");
+        let nextEdl = bundleRef.current.edl as any;
+        // apply ripple on move
+        if (rippleDrag && drag.mode === "move") {
+          const item = items.find((x:any)=>x.id===drag.id) as any;
+          const idx = Number(item?.payload?.overlayIndex ?? parseInt(String(drag.id).replace('fx-',''),10));
+          const overlays = [ ...(((nextEdl.overlays ?? []) as any[])) ];
+          const ov = overlays[idx];
+          const newStart = Number(ov?.start ?? drag.origStart);
+          const delta = newStart - drag.origStart;
+          if (delta !== 0 && ov) {
+            const track = String(ov.track || "");
+            for (let i=0;i<overlays.length;i++) {
+              if (i===idx) continue;
+              const o = overlays[i];
+              if (String(o?.track || "") !== track) continue;
+              if (Number(o?.start ?? 0) >= drag.origStart - 0.001) {
+                overlays[i] = { ...o, start: Math.max(0, Number(o.start ?? 0) + delta), end: Math.max(0.1, Number(o.end ?? 0) + delta) };
+              }
+            }
+            nextEdl = { ...nextEdl, overlays };
+            const next = { ...bundleRef.current, edl: nextEdl };
+            setBundle(next as any); bundleRef.current = next as any;
+          }
+        }
+        await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
+        setDropNotice(rippleDrag && drag.mode === "move" ? "Эффект перемещён (ripple)." : "Эффект обновлён на таймлайне.");
         onChanged?.();
       } catch (err) {
         setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить эффект");
       }
       return;
     }
+
 
         if (drag.kind === "subtitle" && trackId) {
       const idx = parseInt(drag.id.replace("s-", ""), 10);
@@ -1473,8 +1499,19 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         pendingLyricsRollbackRef.current = doc;
         const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
         if (line) {
+          const deltaMs = Math.round((ev.start - drag.origStart) * 1000);
           const nextLines = doc.lines.map((l) => {
-            if (l.index !== line.index) return l;
+            if (l.index !== line.index) {
+              if (rippleDrag && drag.mode === "move" && deltaMs !== 0 && l.index > line.index) {
+                return {
+                  ...l,
+                  start_ms: Math.max(0, l.start_ms + deltaMs),
+                  end_ms: Math.max(200, l.end_ms + deltaMs),
+                  words: (l.words || []).map((w: any) => ({ ...w, start_ms: Math.max(0, w.start_ms + deltaMs), end_ms: Math.max(0, w.end_ms + deltaMs) })),
+                };
+              }
+              return l;
+            }
             const start_ms = Math.round(ev.start * 1000);
             const end_ms = Math.round(ev.end * 1000);
             const words = (l.words?.length ?? 0) <= 1
@@ -2495,6 +2532,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
               <input type="range" min={30} max={220} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} />
             </label>
             <button type="button" className={"btn btn-ghost btn-sm" + (snapEnabled ? " editor-tab-active" : "")} onClick={() => setSnapEnabled((v) => !v)}>Snap {snapEnabled ? "ON" : "OFF"}</button>
+            <button type="button" className={"btn btn-ghost btn-sm" + (rippleDrag ? " editor-tab-active" : "")} onClick={() => setRippleDrag((v) => !v)} title="При перемещении сдвигать соседние клипы">Ripple {rippleDrag ? "ON" : "OFF"}</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedItem()} disabled={!selectedItem} title="Разрезать по playhead (S)">Разрезать</button>
