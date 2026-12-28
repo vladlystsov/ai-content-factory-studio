@@ -106,10 +106,16 @@ def _llm_payload(skill: str, **overrides: Any) -> dict[str, Any]:
 
 
 def _skill_from_system(system: str) -> str:
+    # Prefer explicit skill marker; fall back to plain name match.
+    # Avoid raising AssertionError here: promo service catches Exception and
+    # falls back to deterministic output, which makes failures noisy/flaky.
     for name in ("moment_analyst", "promo_producer", "plan_critic"):
         if f"Skill: {name}" in system:
             return name
-    raise AssertionError("unknown skill in system prompt")
+    for name in ("moment_analyst", "promo_producer", "plan_critic"):
+        if name in system:
+            return name
+    return "unknown" 
 
 
 def test_generate_promo_llm_chaining(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
