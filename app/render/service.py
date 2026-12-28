@@ -231,22 +231,56 @@ class RenderService:
             label = source_labels[segment.asset_id]
             out = f"v{index}"
             speed = segment.speed if segment.speed > 0 else 1.0
+            pos_x = float(getattr(segment, "pos_x", 0.0) or 0.0)
+            pos_y = float(getattr(segment, "pos_y", 0.0) or 0.0)
+            rot = float(getattr(segment, "rotation", 0.0) or 0.0)
+            seg_scale = float(getattr(segment, "scale", 1.0) or 1.0)
+            crop_top = max(0.0, min(45.0, float(getattr(segment, "crop_top", 0.0) or 0.0)))
+            crop_bottom = max(0.0, min(45.0, float(getattr(segment, "crop_bottom", 0.0) or 0.0)))
+            crop_left = max(0.0, min(45.0, float(getattr(segment, "crop_left", 0.0) or 0.0)))
+            crop_right = max(0.0, min(45.0, float(getattr(segment, "crop_right", 0.0) or 0.0)))
             filters = [
                 f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
                 "setpts=PTS-STARTPTS",
             ]
             if abs(speed - 1.0) > 1e-3:
                 filters.append(f"setpts=PTS/{speed:.6f}")
-            filters.extend(
-                [
-                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
-                    f"crop={width}:{height}",
-                    "setsar=1",
-                    f"fps={fps}",
-                    f"format=yuv420p[{out}]",
-                ]
-            )
-            parts.append(",".join(filters))
+            # base cover crop
+            filters.extend([
+                f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                f"crop={width}:{height}",
+            ])
+            # user crop insets (percent of frame)
+            if crop_top or crop_bottom or crop_left or crop_right:
+                cw = max(2, int(width * (1.0 - (crop_left + crop_right) / 100.0)))
+                ch = max(2, int(height * (1.0 - (crop_top + crop_bottom) / 100.0)))
+                cx = int(width * (crop_left / 100.0))
+                cy = int(height * (crop_top / 100.0))
+                cw = min(cw, width - cx)
+                ch = min(ch, height - cy)
+                filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
+                filters.append(f"scale={width}:{height}")
+            if abs(seg_scale - 1.0) > 1e-3:
+                sw = max(2, int(width * seg_scale))
+                sh = max(2, int(height * seg_scale))
+                filters.append(f"scale={sw}:{sh}")
+            if abs(rot) > 1e-3:
+                filters.append(f"rotate={rot * 3.141592653589793 / 180.0}:fillcolor=black@0:ow=rotw(iw):oh=roth(ih)")
+            has_transform = abs(pos_x) > 1e-3 or abs(pos_y) > 1e-3 or abs(seg_scale - 1.0) > 1e-3 or abs(rot) > 1e-3
+            if has_transform:
+                base = f"v{index}src"
+                filters.extend(["setsar=1", f"fps={fps}", f"format=rgba[{base}]"])
+                parts.append(",".join(filters))
+                # overlay transformed segment on black canvas
+                parts.append(
+                    f"color=c=black:s={width}x{height}:r={fps}:d={(max(0.001, (segment.timeline_end-segment.timeline_start))):.6f},format=rgba,setsar=1[v{index}bg]"
+                )
+                parts.append(
+                    f"[v{index}bg][{base}]overlay=x='(W-w)/2+{pos_x:.3f}':y='(H-h)/2+{pos_y:.3f}':eof_action=pass,format=yuv420p[{out}]"
+                )
+            else:
+                filters.extend(["setsar=1", f"fps={fps}", f"format=yuv420p[{out}]"])
+                parts.append(",".join(filters))
             concat_inputs.append(f"[{out}]")
 
         expected_start = 0
@@ -280,6 +314,14 @@ class RenderService:
                 ov_in = f"ov{ov_idx}"
                 ov_out = f"vov{ov_idx}"
                 speed = segment.speed if segment.speed > 0 else 1.0
+                pos_x = float(getattr(segment, "pos_x", 0.0) or 0.0)
+                pos_y = float(getattr(segment, "pos_y", 0.0) or 0.0)
+                rot = float(getattr(segment, "rotation", 0.0) or 0.0)
+                seg_scale = float(getattr(segment, "scale", 1.0) or 1.0)
+                crop_top = max(0.0, min(45.0, float(getattr(segment, "crop_top", 0.0) or 0.0)))
+                crop_bottom = max(0.0, min(45.0, float(getattr(segment, "crop_bottom", 0.0) or 0.0)))
+                crop_left = max(0.0, min(45.0, float(getattr(segment, "crop_left", 0.0) or 0.0)))
+                crop_right = max(0.0, min(45.0, float(getattr(segment, "crop_right", 0.0) or 0.0)))
                 filters = [
                     f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
                     "setpts=PTS-STARTPTS",
@@ -287,20 +329,35 @@ class RenderService:
                 if abs(speed - 1.0) > 1e-3:
                     filters.append(f"setpts=PTS/{speed:.6f}")
                 opacity = max(0.0, min(1.0, float(getattr(segment, "opacity", 1.0) or 0.0)))
-                filters.extend(
-                    [
-                        f"scale={width}:{height}:force_original_aspect_ratio=increase",
-                        f"crop={width}:{height}",
-                        "setsar=1",
-                        f"fps={fps}",
-                        "format=rgba",
-                        f"colorchannelmixer=aa={opacity:.3f}",
-                        f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]",
-                    ]
-                )
+                filters.extend([
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                    f"crop={width}:{height}",
+                ])
+                if crop_top or crop_bottom or crop_left or crop_right:
+                    cw = max(2, int(width * (1.0 - (crop_left + crop_right) / 100.0)))
+                    ch = max(2, int(height * (1.0 - (crop_top + crop_bottom) / 100.0)))
+                    cx = int(width * (crop_left / 100.0))
+                    cy = int(height * (crop_top / 100.0))
+                    cw = min(cw, width - cx)
+                    ch = min(ch, height - cy)
+                    filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
+                    filters.append(f"scale={width}:{height}")
+                if abs(seg_scale - 1.0) > 1e-3:
+                    sw = max(2, int(width * seg_scale))
+                    sh = max(2, int(height * seg_scale))
+                    filters.append(f"scale={sw}:{sh}")
+                if abs(rot) > 1e-3:
+                    filters.append(f"rotate={rot * 3.141592653589793 / 180.0}:fillcolor=black@0:ow=rotw(iw):oh=roth(ih)")
+                filters.extend([
+                    "setsar=1",
+                    f"fps={fps}",
+                    "format=rgba",
+                    f"colorchannelmixer=aa={opacity:.3f}",
+                    f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]",
+                ])
                 parts.append(",".join(filters))
                 parts.append(
-                    f"[{current}][{ov_in}]overlay=eof_action=pass:enable='between(t,{segment.timeline_start:.6f},{segment.timeline_end:.6f})'[{ov_out}]"
+                    f"[{current}][{ov_in}]overlay=x='(W-w)/2+{pos_x:.3f}':y='(H-h)/2+{pos_y:.3f}':eof_action=pass:enable='between(t,{segment.timeline_start:.6f},{segment.timeline_end:.6f})'[{ov_out}]"
                 )
                 current = ov_out
                 ov_idx += 1
