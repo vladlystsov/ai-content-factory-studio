@@ -1498,10 +1498,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         pendingLyricsRollbackRef.current = doc;
         const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
         if (line) {
-          const deltaMs = Math.round((ev.start - drag.origStart) * 1000);
+          const deltaMs = drag.mode === "resize-r"
+            ? Math.round((ev.end - drag.origEnd) * 1000)
+            : Math.round((ev.start - drag.origStart) * 1000);
           const nextLines = doc.lines.map((l) => {
             if (l.index !== line.index) {
-              if (rippleDrag && drag.mode === "move" && deltaMs !== 0 && l.index > line.index) {
+              if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r") && deltaMs !== 0 && l.index > line.index) {
                 return {
                   ...l,
                   start_ms: Math.max(0, l.start_ms + deltaMs),
