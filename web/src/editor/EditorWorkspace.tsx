@@ -607,13 +607,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const start = Number(ov.start ?? 0);
       const end = Number(ov.end ?? Math.max(start + 0.2, start + 1));
       out.push({
-        id: `fx-${i}-${String(ov.name || "effect")}`,
+        id: `fx-${i}`,
         kind: "video",
         trackId: itemTrackMap[`fx-${i}`] ?? String(ov.track || "vtrack-0"),
         start,
         end: Math.min(duration, Math.max(start + 0.1, end)),
         label: `FX: ${String(ov.name || "Effect")}`,
-        payload: { effect: ov },
+        payload: { effect: ov, overlayIndex: i },
       } as any);
     }
     return out;
@@ -1312,6 +1312,28 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     return pts;
   };
 
+  const updateOverlayLocal = (item: TimelineItem, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+      const idx = Number((item.payload as any)?.overlayIndex ?? parseInt(String(item.id).replace('fx-',''),10));
+      const ov = overlays[idx];
+      if (!ov) return prev;
+      const origStart = dragItemRef.current?.origStart ?? Number(ov.start ?? 0);
+      const origEnd = dragItemRef.current?.origEnd ?? Number(ov.end ?? origStart + 1);
+      const minDur = 0.2;
+      let ns = origStart;
+      let ne = origEnd;
+      if (mode === "move") { ns = clamp(origStart + dxSec, 0, Math.max(0, duration - minDur)); ne = ns + (origEnd - origStart); }
+      else if (mode === "resize-l") { ns = clamp(origStart + dxSec, 0, origEnd - minDur); ne = origEnd; }
+      else { ns = origStart; ne = clamp(origEnd + dxSec, origStart + minDur, Math.max(duration, origStart + minDur)); }
+      overlays[idx] = { ...ov, start: ns, end: ne };
+      const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+      bundleRef.current = next;
+      return next;
+    });
+  };
+
   const updateVideoSegmentLocal = (item: TimelineItem, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
     setBundle((prev) => {
       if (!prev) return prev;
@@ -1398,7 +1420,8 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       });
     } else if (drag.kind === "video") {
       const it = items.find((x) => x.id === drag.id);
-      if (it) updateVideoSegmentLocal(it, drag.mode, dxSec);
+      if (it && String(it.id).startsWith("fx-")) updateOverlayLocal(it, drag.mode, dxSec);
+      else if (it) updateVideoSegmentLocal(it, drag.mode, dxSec);
     }
   };
 
@@ -1409,6 +1432,17 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
     if (!drag.moved) {
       if (drag.kind === "video") dragSnapshotRef.current = null;
+      return;
+    }
+
+    if (drag.kind === "video" && String(drag.id).startsWith("fx-") && trackId && bundleRef.current?.edl) {
+      try {
+        await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl));
+        setDropNotice("Эффект обновлён на таймлайне.");
+        onChanged?.();
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить эффект");
+      }
       return;
     }
 
@@ -1568,6 +1602,17 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
 
   const deleteSelectedItem = async () => {
     if (!selectedItem) return;
+    if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && bundle?.edl && trackId) {
+      const overlays = [ ...((((bundle.edl as any).overlays ?? []) as any[])) ];
+      const idx = Number((selectedItem.payload as any)?.overlayIndex ?? parseInt(String(selectedItem.id).replace('fx-',''),10));
+      if (idx < 0 || idx >= overlays.length) return;
+      overlays.splice(idx, 1);
+      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays } as any };
+      setBundle(next); bundleRef.current = next;
+      setSelectedItemId(null);
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект удалён."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
     if (selectedItem.kind === "video" && bundle?.edl && trackId) {
       const ti = selectedItem.videoTrackIndex ?? 0;
       const segIndex = selectedItem.videoSegmentIndex ?? -1;
