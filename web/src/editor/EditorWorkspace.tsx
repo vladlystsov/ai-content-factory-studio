@@ -558,7 +558,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const activeEffects = useMemo(() => {
     const overlays = (((bundle?.edl as any)?.overlays ?? []) as any[]);
     return overlays
-      .map((ov, i) => ({ i, name: String(ov?.name || "Effect"), start: Number(ov?.start ?? 0), end: Number(ov?.end ?? 0), track: String(ov?.track || ""), opacity: Number(ov?.opacity ?? 1), scale: Number(ov?.scale ?? 1) }))
+      .map((ov, i) => ({ i, name: String(ov?.name || "Effect"), start: Number(ov?.start ?? 0), end: Number(ov?.end ?? 0), track: String(ov?.track || ""), opacity: Number(ov?.opacity ?? 1), scale: Number(ov?.scale ?? 1), x: Number(ov?.x ?? 0), y: Number(ov?.y ?? 0), rotation: Number(ov?.rotation ?? 0) }))
       .filter((ov) => ov.end > ov.start && playhead >= ov.start && playhead < ov.end);
   }, [bundle?.edl, playhead]);
 
@@ -2245,7 +2245,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
               ))}
               {activeEffects.length > 0 && (
                 <div style={{position:"absolute", inset:0, pointerEvents:"none", display:"flex", alignItems:"flex-start", justifyContent:"flex-end", padding:10, opacity: Math.max(0.1, Math.min(1, activeEffects[0]?.opacity ?? 1))}}>
-                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12, transform:`scale(${activeEffects[0]?.scale ?? 1})`, transformOrigin:"top right"}}>
+                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12, transform:`translate(${activeEffects[0]?.x ?? 0}px, ${activeEffects[0]?.y ?? 0}px) scale(${activeEffects[0]?.scale ?? 1}) rotate(${activeEffects[0]?.rotation ?? 0}deg)`, transformOrigin:"top right"}}>
                     FX: {activeEffects.map((e) => e.name).join(", ")}
                   </div>
                 </div>
@@ -2533,7 +2533,28 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        <label className="editor-prop-row"><span>X</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.x) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], x:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Y</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.y) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], y:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Rotation</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.rotation) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -2599,7 +2620,28 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        <label className="editor-prop-row"><span>X</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.x) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], x:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Y</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.y) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], y:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Rotation</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.rotation) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -2685,7 +2727,28 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        <label className="editor-prop-row"><span>X</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.x) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], x:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Y</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.y) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], y:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Rotation</span>
+                          <input type="number" step="1" value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.rotation) ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
+                            }} />
+                        </label>
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
