@@ -2090,6 +2090,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   const activeSubtitleItemId = activeSubtitleIndex >= 0 ? `s-${activeSubtitleIndex}` : null;
   const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
   const [subTransform, setSubTransform] = useState({ x: 0, y: 0, scale: 1, rotate: 0 });
+  const fxDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; overlayIndex:number } | null>(null);
   const subDragRef = useRef<null | { mode: "move" | "scale"; startX: number; startY: number; baseX: number; baseY: number; baseScale: number }>(null);
   useEffect(() => {
     setSubTransform({ x: 0, y: 0, scale: 1, rotate: 0 });
@@ -2133,6 +2134,38 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       subDragRef.current = null;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const beginFxMove = (event: React.PointerEvent<HTMLDivElement>, overlayIndex: number) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const ov = (((bundleRef.current?.edl as any)?.overlays ?? []) as any[])[overlayIndex] || {};
+    fxDragRef.current = { startX: event.clientX, startY: event.clientY, baseX: Number(ov.x ?? 0), baseY: Number(ov.y ?? 0), overlayIndex };
+    const onMove = (ev: PointerEvent) => {
+      const drag = fxDragRef.current;
+      if (!drag) return;
+      const nx = Math.round(drag.baseX + (ev.clientX - drag.startX));
+      const ny = Math.round(drag.baseY + (ev.clientY - drag.startY));
+      setBundle((prev) => {
+        if (!prev) return prev;
+        const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+        if (!overlays[drag.overlayIndex]) return prev;
+        overlays[drag.overlayIndex] = { ...overlays[drag.overlayIndex], x: nx, y: ny };
+        const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+        bundleRef.current = next as any;
+        return next as any;
+      });
+    };
+    const onUp = async () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      fxDragRef.current = null;
+      if (!trackId || !bundleRef.current?.edl) return;
+      try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); onChanged?.(); }
+      catch { /* keep local state */ }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -2245,7 +2278,12 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
               ))}
               {activeEffects.length > 0 && (
                 <div style={{position:"absolute", inset:0, pointerEvents:"none", display:"flex", alignItems:"flex-start", justifyContent:"flex-end", padding:10, opacity: Math.max(0.1, Math.min(1, activeEffects[0]?.opacity ?? 1))}}>
-                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12, transform:`translate(${activeEffects[0]?.x ?? 0}px, ${activeEffects[0]?.y ?? 0}px) scale(${activeEffects[0]?.scale ?? 1}) rotate(${activeEffects[0]?.rotation ?? 0}deg)`, transformOrigin:"top right"}}>
+                  <div
+                    style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12, transform:`translate(${activeEffects[0]?.x ?? 0}px, ${activeEffects[0]?.y ?? 0}px) scale(${activeEffects[0]?.scale ?? 1}) rotate(${activeEffects[0]?.rotation ?? 0}deg)`, transformOrigin:"top right", pointerEvents:"auto", cursor:"grab", userSelect:"none"}}
+                    title="Перетащите FX для позиционирования"
+                    onPointerDown={(e) => beginFxMove(e, activeEffects[0].i)}
+                    onClick={() => { setSelectedItemId(`fx-${activeEffects[0].i}`); setTab("Inspector"); }}
+                  >
                     FX: {activeEffects.map((e) => e.name).join(", ")}
                   </div>
                 </div>
@@ -2554,7 +2592,18 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
                             }} />
                         </label>
-                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                          setBundle((prev) => {
+                            if (!prev) return prev;
+                            const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                            const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                            if (!overlays[idx]) return prev;
+                            overlays[idx] = { ...overlays[idx], x: 0, y: 0, rotation: 0, scale: 1, opacity: 1 };
+                            const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                            bundleRef.current = next as any; return next as any;
+                          });
+                        }}>Сбросить FX transform</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -2641,7 +2690,18 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
                             }} />
                         </label>
-                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                          setBundle((prev) => {
+                            if (!prev) return prev;
+                            const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                            const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                            if (!overlays[idx]) return prev;
+                            overlays[idx] = { ...overlays[idx], x: 0, y: 0, rotation: 0, scale: 1, opacity: 1 };
+                            const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                            bundleRef.current = next as any; return next as any;
+                          });
+                        }}>Сбросить FX transform</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
@@ -2748,7 +2808,18 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               setBundle((prev) => { if (!prev) return prev; const overlays=[...((((prev.edl as any).overlays ?? []) as any[]))]; const idx=Number((selectedItem.payload as any)?.overlayIndex ?? 0); if(!overlays[idx]) return prev; overlays[idx]={...overlays[idx], rotation:v}; const next={...prev, edl:{...(prev.edl as any), overlays} as any}; bundleRef.current=next as any; return next as any; });
                             }} />
                         </label>
-                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                          setBundle((prev) => {
+                            if (!prev) return prev;
+                            const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                            const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                            if (!overlays[idx]) return prev;
+                            overlays[idx] = { ...overlays[idx], x: 0, y: 0, rotation: 0, scale: 1, opacity: 1 };
+                            const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                            bundleRef.current = next as any; return next as any;
+                          });
+                        }}>Сбросить FX transform</button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
