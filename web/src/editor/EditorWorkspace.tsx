@@ -1690,8 +1690,12 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
         let rightWords = words.filter((w) => w.start_ms >= midMs);
         const midWord = words.find((w) => w.start_ms < midMs && w.end_ms > midMs);
         if (midWord) { leftWords = [...leftWords, { ...midWord, end_ms: midMs }]; rightWords = [{ ...midWord, start_ms: midMs }, ...rightWords]; }
-        const leftText = (leftWords.length ? leftWords.map(w=>w.text).join(" ") : line.text.slice(0, Math.max(1, Math.floor(line.text.length/2)))).trim();
-        const rightText = (rightWords.length ? rightWords.map(w=>w.text).join(" ") : line.text.slice(Math.max(1, Math.floor(line.text.length/2)))).trim();
+        const ratio = Math.min(0.9, Math.max(0.1, (midMs - line.start_ms) / Math.max(1, line.end_ms - line.start_ms)));
+        const splitChar = Math.min(line.text.length - 1, Math.max(1, Math.round(line.text.length * ratio)));
+        const splitAtSpace = line.text.lastIndexOf(" ", splitChar);
+        const cut = splitAtSpace > 0 ? splitAtSpace : splitChar;
+        const leftText = (leftWords.length ? leftWords.map(w=>w.text).join(" ") : line.text.slice(0, cut)).trim();
+        const rightText = (rightWords.length ? rightWords.map(w=>w.text).join(" ") : line.text.slice(cut)).trim();
         if (!leftText || !rightText) { setDropNotice("Не удалось разделить текст субтитра."); return; }
         const left = { ...line, end_ms: midMs, text: leftText, raw_text: leftText, words: leftWords.map((w,i)=>({ ...w, index:i })) };
         const right = { ...line, start_ms: midMs, text: rightText, raw_text: rightText, words: rightWords.map((w,i)=>({ ...w, index:i })) };
