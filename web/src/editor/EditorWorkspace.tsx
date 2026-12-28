@@ -2299,21 +2299,44 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                       }}>Сохранить тайминг</button>
                     )}
                     {selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null && (
-                      <label className="editor-prop-row"><span>Opacity</span>
-                        <input type="number" step="0.05" min={0} max={1}
-                          value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.opacity ?? 1).toFixed(2)}
-                          onChange={(e) => {
-                            const v = clamp(Number(e.target.value || 0), 0, 1);
-                            setBundle((prev) => {
-                              if (!prev) return prev;
-                              const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
-                              const vt = prev.edl.video_tracks?.[ti]; const seg = vt?.segments?.[si]; if (!vt || !seg) return prev;
-                              const segs = [...vt.segments]; segs[si] = { ...seg, opacity: v } as any;
-                              const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
-                              const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
-                            });
-                          }} />
-                      </label>
+                      <>
+                        <label className="editor-prop-row"><span>Opacity</span>
+                          <input type="number" step="0.05" min={0} max={1}
+                            value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.opacity ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 1);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                                const vt = prev.edl.video_tracks?.[ti]; const seg = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                                const segs = [...vt.segments]; segs[si] = { ...seg, opacity: v } as any;
+                                const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                                const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Speed</span>
+                          <input type="number" step="0.1" min={0.25} max={4}
+                            value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.speed ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 0.25, 4);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                                const vt = prev.edl.video_tracks?.[ti]; const seg: any = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                                const dur = Math.max(0.1, (Number(seg.out) - Number(seg.in)) / v);
+                                const segs = [...vt.segments]; segs[si] = { ...seg, speed: v, timeline_end: Number(seg.timeline_start) + dur };
+                                const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                                const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                              });
+                            }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                          if (!trackId || !bundleRef.current?.edl) return;
+                          try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Изменения сегмента сохранены."); onChanged?.(); refresh(); }
+                          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                        }}>Сохранить сегмент</button>
+                      </>
                     )}
                     {selectedItem.kind === "audio" && (
                       <label className="editor-prop-row"><span>Громкость (dB)</span>
