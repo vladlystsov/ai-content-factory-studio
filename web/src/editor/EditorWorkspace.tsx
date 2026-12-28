@@ -1330,6 +1330,27 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     return pts;
   };
 
+  const updateAudioLocal = (item: TimelineItem, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const tracks = [ ...(((prev.edl as any).audio_tracks ?? []) as any[]) ];
+      const idx = parseInt(String(item.id).replace('a-extra-',''), 10);
+      const at = tracks[idx];
+      if (!at) return prev;
+      const origStart = dragItemRef.current?.origStart ?? Number(at.timeline_start ?? 0);
+      const origEnd = dragItemRef.current?.origEnd ?? Number(at.timeline_end ?? (origStart + (Number(at.out)-Number(at.in))));
+      const minDur = 0.2;
+      let ns = origStart; let ne = origEnd;
+      if (mode === "move") { ns = clamp(origStart + dxSec, 0, Math.max(0, duration - minDur)); ne = ns + (origEnd - origStart); }
+      else if (mode === "resize-l") { ns = clamp(origStart + dxSec, 0, origEnd - minDur); ne = origEnd; }
+      else { ns = origStart; ne = clamp(origEnd + dxSec, origStart + minDur, Math.max(duration, origStart + minDur)); }
+      tracks[idx] = { ...at, timeline_start: ns, timeline_end: ne, in: Number(at.in), out: Number(at.in) + (ne-ns) };
+      const next = { ...prev, edl: { ...(prev.edl as any), audio_tracks: tracks } as any };
+      bundleRef.current = next;
+      return next;
+    });
+  };
+
   const updateOverlayLocal = (item: TimelineItem, mode: "move" | "resize-l" | "resize-r", dxSec: number) => {
     setBundle((prev) => {
       if (!prev) return prev;
@@ -1441,6 +1462,10 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       if (it && String(it.id).startsWith("fx-")) updateOverlayLocal(it, drag.mode, dxSec);
       else if (it) updateVideoSegmentLocal(it, drag.mode, dxSec);
     }
+    if (drag.kind === "audio" && drag.id.startsWith("a-extra-")) {
+      const it = items.find((x) => x.id === drag.id);
+      if (it) updateAudioLocal(it, drag.mode, dxSec);
+    }
   };
 
   const onItemPointerUp = async (e: React.PointerEvent) => {
@@ -1487,6 +1512,35 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       return;
     }
 
+
+    if (drag.kind === "audio" && String(drag.id).startsWith("a-extra-") && trackId && bundleRef.current?.edl) {
+      try {
+        let nextEdl = bundleRef.current.edl as any;
+        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r")) {
+          const idx = parseInt(String(drag.id).replace('a-extra-',''), 10);
+          const tracks = [ ...(((nextEdl.audio_tracks ?? []) as any[])) ];
+          const at = tracks[idx];
+          const delta = at ? (drag.mode === "move" ? (Number(at.timeline_start ?? 0) - drag.origStart) : (Number(at.timeline_end ?? 0) - drag.origEnd)) : 0;
+          if (at && Math.abs(delta) > 0.001) {
+            for (let i=0;i<tracks.length;i++) {
+              if (i===idx) continue;
+              if (Number(tracks[i]?.timeline_start ?? 0) >= drag.origStart - 0.001) {
+                tracks[i] = { ...tracks[i], timeline_start: Math.max(0, Number(tracks[i].timeline_start ?? 0) + delta), timeline_end: tracks[i].timeline_end == null ? null : Math.max(0.1, Number(tracks[i].timeline_end) + delta) };
+              }
+            }
+            nextEdl = { ...nextEdl, audio_tracks: tracks };
+            const next = { ...bundleRef.current, edl: nextEdl } as any;
+            setBundle(next, { history: false }); bundleRef.current = next;
+          }
+        }
+        await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
+        setDropNotice("Аудио обновлено.");
+        onChanged?.();
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить аудио");
+      }
+      return;
+    }
 
         if (drag.kind === "subtitle" && trackId) {
       const idx = parseInt(drag.id.replace("s-", ""), 10);
