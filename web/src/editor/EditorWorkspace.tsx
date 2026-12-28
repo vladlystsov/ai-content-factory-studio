@@ -558,7 +558,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const activeEffects = useMemo(() => {
     const overlays = (((bundle?.edl as any)?.overlays ?? []) as any[]);
     return overlays
-      .map((ov, i) => ({ i, name: String(ov?.name || "Effect"), start: Number(ov?.start ?? 0), end: Number(ov?.end ?? 0), track: String(ov?.track || "") }))
+      .map((ov, i) => ({ i, name: String(ov?.name || "Effect"), start: Number(ov?.start ?? 0), end: Number(ov?.end ?? 0), track: String(ov?.track || ""), opacity: Number(ov?.opacity ?? 1), scale: Number(ov?.scale ?? 1) }))
       .filter((ov) => ov.end > ov.start && playhead >= ov.start && playhead < ov.end);
   }, [bundle?.edl, playhead]);
 
@@ -2244,15 +2244,15 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                 />
               ))}
               {activeEffects.length > 0 && (
-                <div style={{position:"absolute", inset:0, pointerEvents:"none", display:"flex", alignItems:"flex-start", justifyContent:"flex-end", padding:10}}>
-                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12}}>
+                <div style={{position:"absolute", inset:0, pointerEvents:"none", display:"flex", alignItems:"flex-start", justifyContent:"flex-end", padding:10, opacity: Math.max(0.1, Math.min(1, activeEffects[0]?.opacity ?? 1))}}>
+                  <div style={{background:"rgba(0,0,0,.45)", color:"#fff", padding:"4px 8px", borderRadius:6, fontSize:12, transform:`scale(${activeEffects[0]?.scale ?? 1})`, transformOrigin:"top right"}}>
                     FX: {activeEffects.map((e) => e.name).join(", ")}
                   </div>
                 </div>
               )}
-              {activeEffects.some((e) => /blur/i.test(e.name)) && <div style={{position:"absolute", inset:0, backdropFilter:"blur(4px)", pointerEvents:"none"}} />}
-              {activeEffects.some((e) => /glow/i.test(e.name)) && <div style={{position:"absolute", inset:0, boxShadow:"inset 0 0 60px rgba(255,230,120,.45)", pointerEvents:"none"}} />}
-              {activeEffects.some((e) => /fade/i.test(e.name)) && <div style={{position:"absolute", inset:0, background:"rgba(0,0,0,.25)", pointerEvents:"none"}} />}
+              {activeEffects.some((e) => /blur/i.test(e.name)) && <div style={{position:"absolute", inset:0, backdropFilter:"blur(4px)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/blur/i.test(e.name))?.opacity ?? 1))}} />}
+              {activeEffects.some((e) => /glow/i.test(e.name)) && <div style={{position:"absolute", inset:0, boxShadow:"inset 0 0 60px rgba(255,230,120,.45)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/glow/i.test(e.name))?.opacity ?? 1))}} />}
+              {activeEffects.some((e) => /fade/i.test(e.name)) && <div style={{position:"absolute", inset:0, background:"rgba(0,0,0,.25)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/fade/i.test(e.name))?.opacity ?? 1))}} />}
               {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
@@ -2458,11 +2458,86 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                        <label className="editor-prop-row"><span>Transition</span>
+                          <select
+                            value={String((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.transition ?? "cut")}
+                            onChange={(e) => {
+                              const v = e.target.value as any;
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                                const vt = prev.edl.video_tracks?.[ti]; const seg: any = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                                const segs = [...vt.segments]; segs[si] = { ...seg, transition: v };
+                                const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                                const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                              });
+                            }}>
+                            <option value="cut">cut</option>
+                            <option value="fade">fade</option>
+                            <option value="wipe">wipe</option>
+                          </select>
+                        </label>
+                                                <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Изменения сегмента сохранены."); onChanged?.(); refresh(); }
                           catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
                         }}>Сохранить сегмент</button>
+                      </>
+                    )}
+                    {selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && (
+                      <>
+                        <label className="editor-prop-row"><span>FX name</span>
+                          <input value={String((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.name) ?? selectedItem.label)}
+                            onChange={(e) => {
+                              const name = e.target.value;
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], name };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Opacity</span>
+                          <input type="number" step="0.05" min={0} max={1}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.opacity) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 1);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], opacity: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Scale</span>
+                          <input type="number" step="0.05" min={0.1} max={3}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.scale) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 0.1, 3);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], scale: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                          if (!trackId || !bundleRef.current?.edl) return;
+                          try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
+                          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                        }}>Сохранить FX</button>
                       </>
                     )}
                     {selectedItem.kind === "audio" && (
@@ -2474,6 +2549,62 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                             setAudioVolumeLocal(selectedItem, dbToGain(db));
                           }} />
                       </label>
+                    )}
+                    {selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && (
+                      <>
+                        <label className="editor-prop-row"><span>FX name</span>
+                          <input value={String((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.name) ?? selectedItem.label)}
+                            onChange={(e) => {
+                              const name = e.target.value;
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], name };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Opacity</span>
+                          <input type="number" step="0.05" min={0} max={1}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.opacity) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 1);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], opacity: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Scale</span>
+                          <input type="number" step="0.05" min={0.1} max={3}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.scale) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 0.1, 3);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], scale: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                          if (!trackId || !bundleRef.current?.edl) return;
+                          try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
+                          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                        }}>Сохранить FX</button>
+                      </>
                     )}
                     {selectedItem.kind === "audio" && (
                       <>
@@ -2503,6 +2634,62 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
+                      </>
+                    )}
+                    {selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && (
+                      <>
+                        <label className="editor-prop-row"><span>FX name</span>
+                          <input value={String((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.name) ?? selectedItem.label)}
+                            onChange={(e) => {
+                              const name = e.target.value;
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], name };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Opacity</span>
+                          <input type="number" step="0.05" min={0} max={1}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.opacity) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), 0, 1);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], opacity: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Scale</span>
+                          <input type="number" step="0.05" min={0.1} max={3}
+                            value={Number((((bundle?.edl as any)?.overlays ?? [])[Number((selectedItem.payload as any)?.overlayIndex ?? 0)]?.scale) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 0.1, 3);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const overlays = [ ...((((prev.edl as any).overlays ?? []) as any[])) ];
+                                const idx = Number((selectedItem.payload as any)?.overlayIndex ?? 0);
+                                if (!overlays[idx]) return prev;
+                                overlays[idx] = { ...overlays[idx], scale: v };
+                                const next = { ...prev, edl: { ...(prev.edl as any), overlays } as any };
+                                bundleRef.current = next as any; return next as any;
+                              });
+                            }} />
+                        </label>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
+                          if (!trackId || !bundleRef.current?.edl) return;
+                          try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("FX сохранён."); onChanged?.(); refresh(); }
+                          catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+                        }}>Сохранить FX</button>
                       </>
                     )}
                     {selectedItem.kind === "audio" && (
