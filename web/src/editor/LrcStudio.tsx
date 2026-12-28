@@ -91,6 +91,10 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
   const [transcribers, setTranscribers] = useState<LyricsTranscriberInfo[]>([{ id: "draft", label: "Draft (тайминг по секциям)", available: true }]);
   const [transcriber, setTranscriber] = useState<string>("draft");
 
+  const [shiftMs, setShiftMs] = useState(0);
+  const [findText, setFindText] = useState("");
+  const [replaceText, setReplaceText] = useState("");
+
   useEffect(() => {
     let cancelled = false;
     void getLyricsTranscribers().then((res) => {
@@ -216,6 +220,34 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
       lines: current.lines.map((line, idx) =>
         idx === lineIndex ? { ...line, text, raw_text: text, words: [] } : line,
       ),
+    }));
+  }
+
+  function shiftFromSelected(deltaMs: number): void {
+    updateDoc((current) => ({
+      ...current,
+      lines: current.lines.map((line, idx) => {
+        if (idx < selected) return line;
+        const start = Math.max(0, line.start_ms + deltaMs);
+        const end = Math.max(start + 200, line.end_ms + deltaMs);
+        return { ...line, start_ms: start, end_ms: end, words: (line.words || []).map((w) => ({
+          ...w,
+          start_ms: Math.max(start, w.start_ms + deltaMs),
+          end_ms: Math.max(start, Math.min(end, w.end_ms + deltaMs)),
+        })) };
+      }),
+    }));
+  }
+
+  function replaceInLyrics(): void {
+    const needle = findText;
+    if (!needle) return;
+    updateDoc((current) => ({
+      ...current,
+      lines: current.lines.map((line) => {
+        const text = line.text.split(needle).join(replaceText);
+        return { ...line, text, raw_text: (line.raw_text || line.text).split(needle).join(replaceText) };
+      }),
     }));
   }
 
@@ -600,7 +632,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
         <div className="editor-placeholder-muted">Загружаем текст…</div>
       ) : !doc ? (
         <div className="editor-lrc-empty">
-          {notice && <div className="editor-lrc-notice">{notice}</div>}
+                    {notice && <div className="editor-lrc-notice">{notice}</div>}
           {pendingTimelineNotice && (
             <div className="editor-lrc-notice" style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
               <span>{pendingTimelineNotice}</span>
@@ -649,6 +681,17 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
             </button>
           </div>
 
+          <div className="editor-lrc-tools" style={{display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", margin:"8px 0"}}>
+            <label style={{display:"inline-flex", gap:6, alignItems:"center"}}>
+              <span style={{fontSize:12, opacity:.8}}>Сдвиг от выбранной (мс)</span>
+              <input type="number" step="50" value={shiftMs} onChange={(e)=>setShiftMs(Number(e.target.value||0))} style={{width:90}} />
+            </label>
+            <button type="button" className="editor-chip-btn" onClick={()=>shiftFromSelected(shiftMs)}>Сдвинуть вниз</button>
+            <span style={{width:12}} />
+            <input type="text" placeholder="Найти" value={findText} onChange={(e)=>setFindText(e.target.value)} style={{width:140}} />
+            <input type="text" placeholder="Заменить" value={replaceText} onChange={(e)=>setReplaceText(e.target.value)} style={{width:140}} />
+            <button type="button" className="editor-chip-btn" onClick={replaceInLyrics} disabled={!findText}>Заменить всё</button>
+          </div>
           {notice && <div className="editor-lrc-notice">{notice}</div>}
           {pendingTimelineNotice && (
             <div className="editor-lrc-notice" style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
