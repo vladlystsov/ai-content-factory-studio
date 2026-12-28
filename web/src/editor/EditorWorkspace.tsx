@@ -2331,6 +2331,21 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               });
                             }} />
                         </label>
+                        <label className="editor-prop-row"><span>Zoom</span>
+                          <input type="number" step="0.05" min={1} max={3}
+                            value={Number(((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.zoom?.[0]) ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 1, 3);
+                              setBundle((prev) => {
+                                if (!prev) return prev;
+                                const ti = selectedItem.videoTrackIndex!; const si = selectedItem.videoSegmentIndex!;
+                                const vt = prev.edl.video_tracks?.[ti]; const seg: any = vt?.segments?.[si]; if (!vt || !seg) return prev;
+                                const segs = [...vt.segments]; segs[si] = { ...seg, zoom: [v, v] } as any;
+                                const vts=[...prev.edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+                                const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } }; bundleRef.current = next; return next;
+                              });
+                            }} />
+                        </label>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Изменения сегмента сохранены."); onChanged?.(); refresh(); }
