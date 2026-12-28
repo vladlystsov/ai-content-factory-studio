@@ -2109,6 +2109,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
   const [subTransform, setSubTransform] = useState({ x: 0, y: 0, scale: 1, rotate: 0 });
   const fxDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; overlayIndex:number } | null>(null);
+  const videoDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; trackIndex:number; segIndex:number } | null>(null);
   const subTransformInitRef = useRef<string | null>(null);
   const subTransformRef = useRef(subTransform);
   useEffect(() => { subTransformRef.current = subTransform; }, [subTransform]);
@@ -2179,6 +2180,42 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       void persistSubtitleTransform(subTransformRef.current);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const beginVideoMove = (event: React.PointerEvent<HTMLVideoElement>) => {
+    // Only drag when a video segment is selected (avoid conflicting with normal preview clicks).
+    if (!(selectedItem?.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) || String(selectedItem.id).startsWith("fx-")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const ti = selectedItem.videoTrackIndex;
+    const si = selectedItem.videoSegmentIndex;
+    const seg: any = (bundleRef.current?.edl as any)?.video_tracks?.[ti]?.segments?.[si] || {};
+    videoDragRef.current = { startX: event.clientX, startY: event.clientY, baseX: Number(seg.pos_x ?? 0), baseY: Number(seg.pos_y ?? 0), trackIndex: ti, segIndex: si };
+    const onMove = (ev: PointerEvent) => {
+      const drag = videoDragRef.current;
+      if (!drag) return;
+      const nx = Math.round(drag.baseX + (ev.clientX - drag.startX));
+      const ny = Math.round(drag.baseY + (ev.clientY - drag.startY));
+      setBundle((prev) => {
+        if (!prev) return prev;
+        const vts = [...(prev.edl.video_tracks || [])];
+        const vt = vts[drag.trackIndex]; const seg0: any = vt?.segments?.[drag.segIndex];
+        if (!vt || !seg0) return prev;
+        const segs = [...vt.segments]; segs[drag.segIndex] = { ...seg0, pos_x: nx, pos_y: ny };
+        vts[drag.trackIndex] = { ...vt, segments: segs };
+        const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } };
+        bundleRef.current = next; return next;
+      });
+    };
+    const onUp = async () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      videoDragRef.current = null;
+      if (!trackId || !bundleRef.current?.edl) return;
+      try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); onChanged?.(); } catch { /* keep local */ }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -2290,10 +2327,12 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                   onLoadedMetadata={onVideoTime}
                   playsInline
                   muted={previewMode === "render" && renderedVideoUrl ? (tracks.find(t => t.id === 't-video' || t.id === 'vtrack-0')?.muted ?? false) : true}
+                  onPointerDown={beginVideoMove}
                   style={{
                     transform: `translate(${activeVideoTransform.x}px, ${activeVideoTransform.y}px) scale(${activeVideoTransform.scale}) rotate(${activeVideoTransform.rotation}deg)`,
                     transformOrigin: "center center",
                     opacity: activeVideoTransform.opacity,
+                    cursor: (selectedItem?.kind === "video" && selectedItem.videoTrackIndex != null && !String(selectedItem.id).startsWith("fx-")) ? "grab" : undefined,
                     clipPath: (activeVideoTransform.cropTop || activeVideoTransform.cropBottom || activeVideoTransform.cropLeft || activeVideoTransform.cropRight)
                       ? `inset(${activeVideoTransform.cropTop}% ${activeVideoTransform.cropRight}% ${activeVideoTransform.cropBottom}% ${activeVideoTransform.cropLeft}%)`
                       : undefined,
@@ -2344,6 +2383,13 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
               {activeEffects.some((e) => /blur/i.test(e.name)) && <div style={{position:"absolute", inset:0, backdropFilter:"blur(4px)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/blur/i.test(e.name))?.opacity ?? 1))}} />}
               {activeEffects.some((e) => /glow/i.test(e.name)) && <div style={{position:"absolute", inset:0, boxShadow:"inset 0 0 60px rgba(255,230,120,.45)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/glow/i.test(e.name))?.opacity ?? 1))}} />}
               {activeEffects.some((e) => /fade/i.test(e.name)) && <div style={{position:"absolute", inset:0, background:"rgba(0,0,0,.25)", pointerEvents:"none", opacity: Math.max(0.1, Math.min(1, activeEffects.find((e)=>/fade/i.test(e.name))?.opacity ?? 1))}} />}
+              {(selectedItem?.kind === "video" || subtitleSelected) && (
+                <div style={{position:"absolute", inset:0, pointerEvents:"none"}}>
+                  <div style={{position:"absolute", left:"50%", top:0, bottom:0, width:1, background:"rgba(255,255,255,.22)"}} />
+                  <div style={{position:"absolute", top:"50%", left:0, right:0, height:1, background:"rgba(255,255,255,.22)"}} />
+                  <div style={{position:"absolute", inset:"10% 8%", border:"1px dashed rgba(255,255,255,.18)"}} />
+                </div>
+              )}
               {activeSubtitle && !tracks.find(t => t.id === itemTrackMap[`s-${events.indexOf(activeSubtitle)}`] || 't-subs')?.hidden && (
                 <div className="editor-sub-overlay" style={{
                   left: "8%", right: "8%",
