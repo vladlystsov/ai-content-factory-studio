@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { ApiError, assetStreamUrl, createTrack, listTracks, type ProjectManifest } from "../api";
+import { ApiError, assetStreamUrl, createTrack, listTracks, getTrackAnalysis, type ProjectManifest } from "../api";
 import { importAssetFromUrl, type EdlBundle, type EditDecisionList, type FootageItem, type PreviewData } from "./editorApi";
 import { getTrackLyrics, saveTrackLyrics } from "./lyricsApi";
 import { MediaBin } from "./MediaBin";
@@ -284,6 +284,19 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const previewRef = useRef<PreviewData | null>(null);
   useEffect(() => { previewRef.current = preview; }, [preview]);
+
+  useEffect(() => {
+    if (!trackId) { setBeatTimes([]); return; }
+    let cancelled = false;
+    getTrackAnalysis(trackId)
+      .then((res: any) => {
+        if (cancelled) return;
+        const beats = Array.isArray(res?.analysis?.beat_times) ? res.analysis.beat_times.filter((n: any) => typeof n === 'number' && Number.isFinite(n)) : [];
+        setBeatTimes(beats);
+      })
+      .catch(() => { if (!cancelled) setBeatTimes([]); });
+    return () => { cancelled = true; };
+  }, [trackId]);
   const [selectedPreset, setSelectedPreset] = useState<StylePreset | null>(null);
   const [tab, setTab] = useState<string>("Свойства");
 
@@ -307,6 +320,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<"timeline" | "render">("timeline");
   const [snapEnabled, setSnapEnabled] = useState(true);
+  const [beatTimes, setBeatTimes] = useState<number[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const preloadVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1309,6 +1323,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     }
     // light grid
     for (let t = 0; t <= duration; t += 1) pts.push(t);
+    for (const bt of beatTimes) {
+      if (bt >= 0 && bt <= duration + 1) pts.push(bt);
+    }
     return pts;
   };
 
@@ -1769,22 +1786,28 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const idx = Number(String(selectedItem.id).replace("a-extra-", ""));
       const tracks = [...(bundle.edl.audio_tracks ?? [])];
       if (idx < 0 || idx >= tracks.length) return;
+      const removed: any = tracks[idx];
+      const dur = Math.max(0, Number(removed.timeline_end ?? (Number(removed.timeline_start ?? 0) + (Number(removed.out) - Number(removed.in)))) - Number(removed.timeline_start ?? 0));
       tracks.splice(idx, 1);
-      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: tracks } as any };
+      const shifted = tracks.map((t:any, i:number) => i < idx ? t : ({ ...t, timeline_start: Math.max(0, Number(t.timeline_start ?? 0) - dur), timeline_end: t.timeline_end == null ? null : Math.max(0, Number(t.timeline_end) - dur) }));
+      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: shifted } as any };
       setBundle(next); bundleRef.current = next;
       setSelectedItemId(null);
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио удалено."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио удалено (ripple)."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && bundle?.edl && trackId) {
       const overlays = [ ...((((bundle.edl as any).overlays ?? []) as any[])) ];
       const idx = Number((selectedItem.payload as any)?.overlayIndex ?? parseInt(String(selectedItem.id).replace('fx-',''),10));
       if (idx < 0 || idx >= overlays.length) return;
+      const removed: any = overlays[idx];
+      const dur = Math.max(0, Number(removed.end ?? 0) - Number(removed.start ?? 0));
       overlays.splice(idx, 1);
-      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays } as any };
+      const shifted = overlays.map((o:any, i:number) => i < idx ? o : ({ ...o, start: Math.max(0, Number(o.start ?? 0) - dur), end: Math.max(0.1, Number(o.end ?? 0) - dur) }));
+      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays: shifted } as any };
       setBundle(next); bundleRef.current = next;
       setSelectedItemId(null);
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект удалён."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект удалён (ripple)."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "video" && bundle?.edl && trackId) {
@@ -1792,12 +1815,15 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const segIndex = selectedItem.videoSegmentIndex ?? -1;
       const vt = bundle.edl.video_tracks?.[ti];
       if (!vt || segIndex < 0 || !vt.segments[segIndex]) return;
+      const removed: any = vt.segments[segIndex];
+      const dur = Math.max(0, Number(removed.timeline_end) - Number(removed.timeline_start));
       const nextTracks = [...bundle.edl.video_tracks];
-      nextTracks[ti] = { ...vt, segments: vt.segments.filter((_, i) => i !== segIndex) };
-      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } };
+      const segs = vt.segments.filter((_:any, i:number) => i !== segIndex).map((seg:any, i:number) => i < segIndex ? seg : ({ ...seg, timeline_start: Math.max(0, Number(seg.timeline_start) - dur), timeline_end: Math.max(0, Number(seg.timeline_end) - dur) }));
+      nextTracks[ti] = { ...vt, segments: segs };
+      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } as any };
       setBundle(next); bundleRef.current = next;
       setSelectedItemId(null);
-      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Видео-сегмент удалён."); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Видео-сегмент удалён (ripple)."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
       return;
     }
     if (selectedItem.kind === "subtitle") {
