@@ -562,6 +562,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       .filter((ov) => ov.end > ov.start && playhead >= ov.start && playhead < ov.end);
   }, [bundle?.edl, playhead]);
 
+
   const activeOverlays = useMemo(() => {
     if (previewMode === "render" && renderedVideoUrl) return [];
     const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number }> = [];
@@ -641,6 +642,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   }, [duration, items]);
 
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
+  const activeVideoTransform = useMemo(() => {
+    const tracks = bundle?.edl?.video_tracks ?? [];
+    // Prefer selected segment
+    if (selectedItem?.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
+      const seg: any = tracks[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex];
+      if (seg) return { x: Number(seg.pos_x ?? 0), y: Number(seg.pos_y ?? 0), scale: Number(seg.scale ?? 1), rotation: Number(seg.rotation ?? 0), opacity: Number(seg.opacity ?? 1), cropTop: Number(seg.crop_top ?? 0), cropBottom: Number(seg.crop_bottom ?? 0), cropLeft: Number(seg.crop_left ?? 0), cropRight: Number(seg.crop_right ?? 0) };
+    }
+    // Fallback: segment at playhead on first track
+    for (let ti = 0; ti < tracks.length; ti++) {
+      const segs: any[] = (tracks[ti] as any)?.segments ?? [];
+      for (const seg of segs) {
+        const s = Number(seg.timeline_start ?? 0), e = Number(seg.timeline_end ?? 0);
+        if (playhead >= s && playhead < e) return { x: Number(seg.pos_x ?? 0), y: Number(seg.pos_y ?? 0), scale: Number(seg.scale ?? 1), rotation: Number(seg.rotation ?? 0), opacity: Number(seg.opacity ?? 1), cropTop: Number(seg.crop_top ?? 0), cropBottom: Number(seg.crop_bottom ?? 0), cropLeft: Number(seg.crop_left ?? 0), cropRight: Number(seg.crop_right ?? 0) };
+      }
+    }
+    return { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, cropTop: 0, cropBottom: 0, cropLeft: 0, cropRight: 0 };
+  }, [bundle?.edl?.video_tracks, selectedItem, playhead]);
 
   const mainAudioGainAt = (sec: number): number => {
     const edlAudio = bundle?.edl?.audio as any;
@@ -2272,6 +2290,14 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                   onLoadedMetadata={onVideoTime}
                   playsInline
                   muted={previewMode === "render" && renderedVideoUrl ? (tracks.find(t => t.id === 't-video' || t.id === 'vtrack-0')?.muted ?? false) : true}
+                  style={{
+                    transform: `translate(${activeVideoTransform.x}px, ${activeVideoTransform.y}px) scale(${activeVideoTransform.scale}) rotate(${activeVideoTransform.rotation}deg)`,
+                    transformOrigin: "center center",
+                    opacity: activeVideoTransform.opacity,
+                    clipPath: (activeVideoTransform.cropTop || activeVideoTransform.cropBottom || activeVideoTransform.cropLeft || activeVideoTransform.cropRight)
+                      ? `inset(${activeVideoTransform.cropTop}% ${activeVideoTransform.cropRight}% ${activeVideoTransform.cropBottom}% ${activeVideoTransform.cropLeft}%)`
+                      : undefined,
+                  }}
                 />
               ) : (
                 <div className="editor-preview-empty">
@@ -2571,6 +2597,46 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                             <option value="fade">fade</option>
                             <option value="wipe">wipe</option>
                           </select>
+                        </label>
+                        <label className="editor-prop-row"><span>Pos X</span>
+                          <input type="number" step="1" value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.pos_x ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,pos_x:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Pos Y</span>
+                          <input type="number" step="1" value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.pos_y ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value || 0);
+                              setBundle((prev) => { if (!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,pos_y:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Scale</span>
+                          <input type="number" step="0.05" min={0.1} max={4} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.scale ?? 1).toFixed(2)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 1), 0.1, 4);
+                              setBundle((prev) => { if (!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,scale:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Rotate</span>
+                          <input type="number" step="1" min={-180} max={180} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.rotation ?? 0).toFixed(0)}
+                            onChange={(e) => {
+                              const v = clamp(Number(e.target.value || 0), -180, 180);
+                              setBundle((prev) => { if (!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,rotation:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; });
+                            }} />
+                        </label>
+                        <label className="editor-prop-row"><span>Crop T/B</span>
+                          <div style={{display:"flex",gap:4}}>
+                            <input type="number" step="1" min={0} max={45} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.crop_top ?? 0)} onChange={(e)=>{ const v=clamp(Number(e.target.value||0),0,45); setBundle((prev)=>{ if(!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,crop_top:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; }); }} />
+                            <input type="number" step="1" min={0} max={45} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.crop_bottom ?? 0)} onChange={(e)=>{ const v=clamp(Number(e.target.value||0),0,45); setBundle((prev)=>{ if(!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,crop_bottom:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; }); }} />
+                          </div>
+                        </label>
+                        <label className="editor-prop-row"><span>Crop L/R</span>
+                          <div style={{display:"flex",gap:4}}>
+                            <input type="number" step="1" min={0} max={45} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.crop_left ?? 0)} onChange={(e)=>{ const v=clamp(Number(e.target.value||0),0,45); setBundle((prev)=>{ if(!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,crop_left:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; }); }} />
+                            <input type="number" step="1" min={0} max={45} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.crop_right ?? 0)} onChange={(e)=>{ const v=clamp(Number(e.target.value||0),0,45); setBundle((prev)=>{ if(!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,crop_right:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; }); }} />
+                          </div>
                         </label>
                                                 <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;

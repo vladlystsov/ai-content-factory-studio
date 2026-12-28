@@ -68,6 +68,14 @@ export type VideoSegment = {
   zoom: [number, number] | null;
   opacity?: number;
   transition: "cut" | "fade" | "wipe";
+  pos_x?: number;
+  pos_y?: number;
+  rotation?: number;
+  scale?: number;
+  crop_top?: number;
+  crop_bottom?: number;
+  crop_left?: number;
+  crop_right?: number;
 };
 
 export type VideoTrack = {
