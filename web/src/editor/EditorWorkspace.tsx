@@ -1600,8 +1600,131 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     }
   };
 
+  const splitSelectedItem = async () => {
+    if (!selectedItem || !bundle?.edl || !trackId) return;
+    const ph = playheadRef.current;
+    if (selectedItem.kind === "video" && !String(selectedItem.id).startsWith("fx-")) {
+      const ti = selectedItem.videoTrackIndex ?? 0;
+      const segIndex = selectedItem.videoSegmentIndex ?? -1;
+      const vt = bundle.edl.video_tracks?.[ti];
+      const seg = vt?.segments?.[segIndex];
+      if (!vt || !seg) return;
+      if (ph <= seg.timeline_start + 0.05 || ph >= seg.timeline_end - 0.05) { setDropNotice("Поставьте playhead внутри клипа для разреза."); return; }
+      const speed = seg.speed || 1;
+      const splitIn = Number((seg as any).in ?? 0) + (ph - seg.timeline_start) * speed;
+      if (splitIn <= Number((seg as any).in ?? 0) + 0.05 || splitIn >= Number((seg as any).out ?? 0) - 0.05) { setDropNotice("Слишком близко к краю клипа."); return; }
+      const left = { ...seg, out: splitIn, timeline_end: ph };
+      const right = { ...seg, in: splitIn, timeline_start: ph };
+      const nextTracks = [...bundle.edl.video_tracks];
+      const segs = [...vt.segments];
+      segs.splice(segIndex, 1, left as any, right as any);
+      nextTracks[ti] = { ...vt, segments: segs };
+      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип разрезан."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    if (selectedItem.kind === "audio" && String(selectedItem.id).startsWith("a-extra-")) {
+      const idx = Number(String(selectedItem.id).replace("a-extra-", ""));
+      const at = (bundle.edl.audio_tracks ?? [])[idx] as any;
+      if (!at) return;
+      const tStart = Number(at.timeline_start ?? 0);
+      const tEnd = Number(at.timeline_end ?? (tStart + (at.out - at.in)));
+      if (ph <= tStart + 0.05 || ph >= tEnd - 0.05) { setDropNotice("Поставьте playhead внутри аудио для разреза."); return; }
+      const splitIn = Number(at.in) + (ph - tStart);
+      if (splitIn <= Number(at.in) + 0.05 || splitIn >= Number(at.out) - 0.05) { setDropNotice("Слишком близко к краю аудио."); return; }
+      const left = { ...at, out: splitIn, timeline_end: ph };
+      const right = { ...at, in: splitIn, timeline_start: ph };
+      const tracks = [...(bundle.edl.audio_tracks ?? [])];
+      tracks.splice(idx, 1, left, right);
+      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: tracks } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио разрезано."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    setDropNotice("Разрез поддерживается для видео/аудио клипов.");
+  };
+
+  const duplicateSelectedItem = async () => {
+    if (!selectedItem || !bundle?.edl || !trackId) return;
+    if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-")) {
+      const overlays = [ ...((((bundle.edl as any).overlays ?? []) as any[])) ];
+      const idx = Number((selectedItem.payload as any)?.overlayIndex ?? parseInt(String(selectedItem.id).replace('fx-',''),10));
+      const ov = overlays[idx];
+      if (!ov) return;
+      const dur = Math.max(0.2, Number(ov.end ?? 1) - Number(ov.start ?? 0));
+      const copy = { ...ov, start: Number(ov.end ?? 0), end: Number(ov.end ?? 0) + dur };
+      overlays.splice(idx + 1, 0, copy);
+      const next = { ...bundle, edl: { ...(bundle.edl as any), overlays } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Эффект дублирован."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    if (selectedItem.kind === "video") {
+      const ti = selectedItem.videoTrackIndex ?? 0;
+      const segIndex = selectedItem.videoSegmentIndex ?? -1;
+      const vt = bundle.edl.video_tracks?.[ti];
+      const seg = vt?.segments?.[segIndex];
+      if (!vt || !seg) return;
+      const dur = Math.max(0.2, seg.timeline_end - seg.timeline_start);
+      const copy = { ...seg, timeline_start: seg.timeline_end, timeline_end: seg.timeline_end + dur };
+      const nextTracks = [...bundle.edl.video_tracks];
+      const segs = [...vt.segments];
+      segs.splice(segIndex + 1, 0, copy as any);
+      nextTracks[ti] = { ...vt, segments: segs };
+      const next = { ...bundle, edl: { ...bundle.edl, video_tracks: nextTracks } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Клип дублирован."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    if (selectedItem.kind === "audio" && String(selectedItem.id).startsWith("a-extra-")) {
+      const idx = Number(String(selectedItem.id).replace("a-extra-", ""));
+      const tracks = [...(bundle.edl.audio_tracks ?? [])];
+      const at: any = tracks[idx];
+      if (!at) return;
+      const tStart = Number(at.timeline_start ?? 0);
+      const tEnd = Number(at.timeline_end ?? (tStart + (Number(at.out) - Number(at.in))));
+      const dur = Math.max(0.2, tEnd - tStart);
+      const copy = { ...at, timeline_start: tEnd, timeline_end: tEnd + dur };
+      tracks.splice(idx + 1, 0, copy);
+      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: tracks } as any };
+      setBundle(next); bundleRef.current = next;
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио дублировано."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
+    if (selectedItem.kind === "subtitle") {
+      const ev = (previewRef.current?.subtitle_events ?? [])[selectedItem.subtitleIndex ?? -1];
+      if (!ev || !trackId) return;
+      try {
+        const bundleL = await getTrackLyrics(trackId);
+        const doc = bundleL.lyrics;
+        const line = doc.lines[selectedItem.subtitleIndex ?? -1];
+        if (!line) return;
+        const dur = Math.max(200, line.end_ms - line.start_ms);
+        const copy = { ...line, start_ms: line.end_ms, end_ms: line.end_ms + dur, words: [] as any[] };
+        const nextLines = [...doc.lines];
+        nextLines.splice((selectedItem.subtitleIndex ?? 0) + 1, 0, copy as any);
+        await saveTrackLyrics(trackId, { ...doc, lines: nextLines.map((l:any,i:number)=>({ ...l, index:i })) } as any);
+        setDropNotice("Субтитр дублирован."); onChanged?.(); refresh();
+      } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось дублировать субтитр"); }
+      return;
+    }
+    setDropNotice("Дублирование пока не поддерживается для этого элемента.");
+  };
+
   const deleteSelectedItem = async () => {
     if (!selectedItem) return;
+    if (selectedItem.kind === "audio" && String(selectedItem.id).startsWith("a-extra-") && bundle?.edl && trackId) {
+      const idx = Number(String(selectedItem.id).replace("a-extra-", ""));
+      const tracks = [...(bundle.edl.audio_tracks ?? [])];
+      if (idx < 0 || idx >= tracks.length) return;
+      tracks.splice(idx, 1);
+      const next = { ...bundle, edl: { ...bundle.edl, audio_tracks: tracks } as any };
+      setBundle(next); bundleRef.current = next;
+      setSelectedItemId(null);
+      try { await ds.saveEdl(trackId, expandEdlToFit(next.edl)); setDropNotice("Аудио удалено."); onChanged?.(); refresh(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL"); }
+      return;
+    }
     if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-") && bundle?.edl && trackId) {
       const overlays = [ ...((((bundle.edl as any).overlays ?? []) as any[])) ];
       const idx = Number((selectedItem.payload as any)?.overlayIndex ?? parseInt(String(selectedItem.id).replace('fx-',''),10));
@@ -1733,8 +1856,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
+      const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-        const key = e.key.toLowerCase();
         if (key === "z") {
           e.preventDefault();
           if (e.shiftKey) redo(); else undo();
@@ -1746,6 +1869,16 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           return;
         }
       }
+      if ((e.ctrlKey || e.metaKey) && key === "d" && selectedItem) {
+        e.preventDefault();
+        void duplicateSelectedItem();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && key === "s" && selectedItem) {
+        e.preventDefault();
+        void splitSelectedItem();
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedItem) {
         e.preventDefault();
         void deleteSelectedItem();
@@ -1753,7 +1886,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedItem, bundle, trackId, undo, redo, deleteSelectedItem]);
+  }, [selectedItem, bundle, trackId, undo, redo, deleteSelectedItem, duplicateSelectedItem, splitSelectedItem]);
 
   const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
   const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
@@ -2241,6 +2374,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
             <button type="button" className={"btn btn-ghost btn-sm" + (snapEnabled ? " editor-tab-active" : "")} onClick={() => setSnapEnabled((v) => !v)}>Snap {snapEnabled ? "ON" : "OFF"}</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedItem()} disabled={!selectedItem} title="Разрезать по playhead (S)">Разрезать</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItem()} disabled={!selectedItem} title="Дублировать (Ctrl+D)">Дублировать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Дорожка</button>
           </div>
