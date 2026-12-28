@@ -102,6 +102,10 @@ export type EditDecisionList = {
     style_id: string;
     hook: Hook | null;
     events: SubtitleEvent[];
+    offset_x?: number;
+    offset_y?: number;
+    scale?: number;
+    rotation?: number;
   };
   overlays: Record<string, unknown>[];
   seed: number | null;

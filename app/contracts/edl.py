@@ -93,6 +93,10 @@ class Subtitles(ACFModel):
     style_id: str = "hook-dark-01"
     hook: Hook | None = None
     events: list[SubtitleEvent] = Field(default_factory=list)
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    scale: float = Field(default=1.0, ge=0.2, le=4.0)
+    rotation: float = Field(default=0.0, ge=-180.0, le=180.0)
 
 
 class EditDecisionList(ACFModel):
