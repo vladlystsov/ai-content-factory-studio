@@ -1481,13 +1481,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (drag.kind === "video" && String(drag.id).startsWith("fx-") && trackId && bundleRef.current?.edl) {
       try {
         let nextEdl = bundleRef.current.edl as any;
-        // apply ripple on move / resize-r
-        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r")) {
+        // apply ripple on move / resize
+        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l")) {
           const item = items.find((x:any)=>x.id===drag.id) as any;
           const idx = Number(item?.payload?.overlayIndex ?? parseInt(String(drag.id).replace('fx-',''),10));
           const overlays = [ ...(((nextEdl.overlays ?? []) as any[])) ];
           const ov = overlays[idx];
-          const delta = ov ? (drag.mode === "move" ? (Number(ov.start ?? drag.origStart) - drag.origStart) : (Number(ov.end ?? drag.origEnd) - drag.origEnd)) : 0;
+          const delta = ov ? (drag.mode === "resize-r" ? (Number(ov.end ?? drag.origEnd) - drag.origEnd) : (Number(ov.start ?? drag.origStart) - drag.origStart)) : 0;
           if (delta !== 0 && ov) {
             const track = String(ov.track || "");
             for (let i=0;i<overlays.length;i++) {
@@ -1516,11 +1516,11 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (drag.kind === "audio" && String(drag.id).startsWith("a-extra-") && trackId && bundleRef.current?.edl) {
       try {
         let nextEdl = bundleRef.current.edl as any;
-        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r")) {
+        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l")) {
           const idx = parseInt(String(drag.id).replace('a-extra-',''), 10);
           const tracks = [ ...(((nextEdl.audio_tracks ?? []) as any[])) ];
           const at = tracks[idx];
-          const delta = at ? (drag.mode === "move" ? (Number(at.timeline_start ?? 0) - drag.origStart) : (Number(at.timeline_end ?? 0) - drag.origEnd)) : 0;
+          const delta = at ? (drag.mode === "resize-r" ? (Number(at.timeline_end ?? 0) - drag.origEnd) : (Number(at.timeline_start ?? 0) - drag.origStart)) : 0;
           if (at && Math.abs(delta) > 0.001) {
             for (let i=0;i<tracks.length;i++) {
               if (i===idx) continue;
@@ -1557,7 +1557,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             : Math.round((ev.start - drag.origStart) * 1000);
           const nextLines = doc.lines.map((l) => {
             if (l.index !== line.index) {
-              if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r") && deltaMs !== 0 && l.index > line.index) {
+              if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l") && deltaMs !== 0 && l.index > line.index) {
                 return {
                   ...l,
                   start_ms: Math.max(0, l.start_ms + deltaMs),
@@ -1638,16 +1638,16 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
 
       if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
       try {
-        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r") && it && it.videoTrackIndex != null && it.videoSegmentIndex != null && bundleRef.current?.edl) {
+        if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l") && it && it.videoTrackIndex != null && it.videoSegmentIndex != null && bundleRef.current?.edl) {
           const cur = bundleRef.current as any;
           const ti = it.videoTrackIndex;
           const segIndex = it.videoSegmentIndex;
           const vt = cur.edl.video_tracks?.[ti];
           const seg: any = vt?.segments?.[segIndex];
           const delta = seg
-            ? (drag.mode === "move"
-              ? (Number(seg.timeline_start) - drag.origStart)
-              : (Number(seg.timeline_end) - drag.origEnd))
+            ? (drag.mode === "resize-r"
+              ? (Number(seg.timeline_end) - drag.origEnd)
+              : (Number(seg.timeline_start) - drag.origStart))
             : 0;
           if (vt && seg && Math.abs(delta) > 0.001) {
             const segs = vt.segments.map((s:any, i:number) => i <= segIndex ? s : ({ ...s, timeline_start: Math.max(0, Number(s.timeline_start) + delta), timeline_end: Math.max(0.1, Number(s.timeline_end) + delta) }));
