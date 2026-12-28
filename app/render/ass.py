@@ -79,12 +79,31 @@ Style: Hook,{st.font_family},{max(font_size + 8, font_size)},{primary},{primary}
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
+    # Optional subtitle transform from EDL (preview/editor parity).
+    sub = edl.subtitles
+    off_x = float(getattr(sub, "offset_x", 0.0) or 0.0)
+    off_y = float(getattr(sub, "offset_y", 0.0) or 0.0)
+    sub_scale = float(getattr(sub, "scale", 1.0) or 1.0)
+    sub_rot = float(getattr(sub, "rotation", 0.0) or 0.0)
+    def _tags(default_margin_v: int) -> str:
+        if abs(off_x) < 1e-3 and abs(off_y) < 1e-3 and abs(sub_scale - 1.0) < 1e-3 and abs(sub_rot) < 1e-3:
+            return ""
+        x = (width / 2) + off_x
+        y = (height - default_margin_v) + off_y
+        parts = [f"\\pos({x:.1f},{y:.1f})"]
+        if abs(sub_scale - 1.0) > 1e-3:
+            pct = max(10, min(400, int(round(sub_scale * 100))))
+            parts.append(f"\\fscx{pct}\\fscy{pct}")
+        if abs(sub_rot) > 1e-3:
+            parts.append(f"\\frz{sub_rot:.2f}")
+        return "{" + "".join(parts) + "}"
+
     lines: list[str] = [header.rstrip()]
     count = 0
     if edl.subtitles.hook is not None:
         hook = edl.subtitles.hook
         lines.append(
-            f"Dialogue: 0,{_ass_time(hook.start)},{_ass_time(hook.end)},Hook,,0,0,0,,{_escape_text(hook.text)}"
+            f"Dialogue: 0,{_ass_time(hook.start)},{_ass_time(hook.end)},Hook,,0,0,0,,{_tags(max(margin_v + 220, margin_v))}{_escape_text(hook.text)}"
         )
         count += 1
     for event in edl.subtitles.events:
@@ -92,7 +111,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if not text:
             continue
         lines.append(
-            f"Dialogue: 0,{_ass_time(event.start)},{_ass_time(event.end)},Default,,0,0,0,,{text}"
+            f"Dialogue: 0,{_ass_time(event.start)},{_ass_time(event.end)},Default,,0,0,0,,{_tags(margin_v)}{text}"
         )
         count += 1
     return AssBuildResult(text="\n".join(lines) + "\n", event_count=count)
