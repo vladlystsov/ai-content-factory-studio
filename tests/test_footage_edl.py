@@ -400,3 +400,110 @@ def test_plan_uses_lyrics_subtitles_and_requires_video_pool(tmp_path: Path) -> N
         assert preview_events == sorted(
             preview_events, key=lambda event: (event["start"], event["end"])
         )
+
+def test_lyrics_mutations_sync_edl_subtitles_and_preview(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    with fake_client(workspace, jobs_inline=True) as (client, _oauth, _drive):
+        _user_id, project_id = _login_and_project(client, "M4 Lyrics Sync")
+        audio = _upload_audio(client, project_id)
+        track = _create_track(client, project_id, audio["id"], title="Hook")
+        track_id = track["id"]
+        _upload(client, project_id, CLIPS / "clip_01.mp4")
+
+        planned = client.post(f"/api/tracks/{track_id}/footage/plan", json={"variant": 1})
+        assert planned.status_code == 202, planned.text
+        assert planned.json()["job"]["status"] == "done"
+
+        def _doc(lines: list[tuple[int, int, str]]) -> dict[str, Any]:
+            return {
+                "schema_version": 1,
+                "document_id": "sync-1",
+                "track_id": track_id,
+                "language": "en",
+                "source": "manual",
+                "version": 1,
+                "raw_text": "\n".join(t for _, _, t in lines),
+                "normalized_text": "\n".join(t for _, _, t in lines),
+                "lines": [
+                    {
+                        "index": i,
+                        "start_ms": start,
+                        "end_ms": end,
+                        "text": text,
+                        "raw_text": text,
+                        "confidence": 1.0,
+                        "flags": [],
+                        "words": [],
+                    }
+                    for i, (start, end, text) in enumerate(lines)
+                ],
+                "flags": {},
+            }
+
+        saved = client.put(f"/api/tracks/{track_id}/lyrics", json=_doc([(1000, 4000, "line one"), (4500, 7000, "line two")]))
+        assert saved.status_code == 200, saved.text
+
+        edl = _edl(client, track_id)["edl"]
+        assert edl["subtitles"]["hook"]["text"] == "Hook"
+        assert [(e["start"], e["end"], e["text"]) for e in edl["subtitles"]["events"]] == [
+            (1.0, 4.0, "line one"),
+            (4.5, 7.0, "line two"),
+        ]
+        preview = client.get(f"/api/tracks/{track_id}/preview/data")
+        assert preview.status_code == 200, preview.text
+        assert [(e["start"], e["end"], e["text"]) for e in preview.json()["subtitle_events"]] == [
+            (0.0, 3.2, "Hook"),
+            (1.0, 4.0, "line one"),
+            (4.5, 7.0, "line two"),
+        ]
+
+        updated = client.put(
+            f"/api/tracks/{track_id}/lyrics",
+            json=_doc([(1200, 3800, "line one"), (4500, 6500, "line two"), (6600, 8000, "line three")]),
+        )
+        assert updated.status_code == 200, updated.text
+
+        edl2 = _edl(client, track_id)["edl"]
+        assert [(e["start"], e["end"], e["text"]) for e in edl2["subtitles"]["events"]] == [
+            (1.2, 3.8, "line one"),
+            (4.5, 6.5, "line two"),
+            (6.6, 8.0, "line three"),
+        ]
+        preview2 = client.get(f"/api/tracks/{track_id}/preview/data").json()["subtitle_events"]
+        assert [e["text"] for e in preview2] == ["Hook", "line one", "line two", "line three"]
+        assert preview2[1]["start"] == 1.2
+
+        lrc = "[00:02.00]imported one\n[00:05.00]imported two\n"
+        imported = client.post(
+            f"/api/tracks/{track_id}/lyrics/import",
+            files={"file": ("sync.lrc", lrc.encode("utf-8"), "text/plain")},
+        )
+        assert imported.status_code == 200, imported.text
+        edl3 = _edl(client, track_id)["edl"]
+        assert [e["text"] for e in edl3["subtitles"]["events"]] == ["imported one", "imported two"]
+        preview3 = client.get(f"/api/tracks/{track_id}/preview/data").json()["subtitle_events"]
+        assert [e["text"] for e in preview3] == ["Hook", "imported one", "imported two"]
+
+def test_generate_lyrics_syncs_existing_edl_subtitles(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    with fake_client(workspace, jobs_inline=True) as (client, _oauth, _drive):
+        _user_id, project_id = _login_and_project(client, "M4 Lyrics Gen Sync")
+        audio = _upload_audio(client, project_id)
+        track = _create_track(client, project_id, audio["id"], title="Hook")
+        track_id = track["id"]
+        _upload(client, project_id, CLIPS / "clip_01.mp4")
+
+        planned = client.post(f"/api/tracks/{track_id}/footage/plan", json={"variant": 1})
+        assert planned.status_code == 202, planned.text
+        assert planned.json()["job"]["status"] == "done"
+
+        generated = client.post(f"/api/tracks/{track_id}/lyrics/generate?duration_limit_sec=12")
+        assert generated.status_code == 200, generated.text
+        body = generated.json()
+        assert len(body["lyrics"]["lines"]) >= 1
+
+        edl = _edl(client, track_id)["edl"]
+        preview = client.get(f"/api/tracks/{track_id}/preview/data").json()["subtitle_events"]
+        # Hook + generated lines should be visible in preview and persisted in EDL.
+        assert len(edl["subtitles"]["events"]) == len(body["lyrics"]["lines"])
+        assert [e["text"] for e in preview][1:] == [line["text"] for line in body["lyrics"]["lines"]]

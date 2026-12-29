@@ -27,7 +27,6 @@ export type LrcStudioProps = {
   onManifest: (manifest: ProjectManifest) => void;
   onChanged?: () => void;
   pendingTimelineNotice?: string | null;
-  onApplyPendingTimeline?: () => void;
   onRollbackPendingTimeline?: () => void;
 };
 
@@ -72,7 +71,7 @@ function downloadBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingTimelineNotice, onApplyPendingTimeline, onRollbackPendingTimeline }: LrcStudioProps) {
+export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingTimelineNotice, onRollbackPendingTimeline }: LrcStudioProps) {
   const [trackId, setTrackId] = useState<string | null>(null);
   const [resolving, setResolving] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -116,8 +115,17 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
+  const saveChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const editRevRef = useRef(0);
+  const savedRevRef = useRef(0);
+  const docEpochRef = useRef(0);
+  const trackIdRef = useRef<string | null>(null);
   const docRef = useRef<LyricsDocument | null>(null);
   useEffect(() => { docRef.current = doc; }, [doc]);
+  useEffect(() => { trackIdRef.current = trackId; }, [trackId]);
+  useEffect(() => () => {
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+  }, []);
 
   // Resolve the active track (manifest only carries asset_id/analysis.track_id).
   useEffect(() => {
@@ -148,6 +156,14 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
   // Load the saved lyrics for the active track.
   useEffect(() => {
     let cancelled = false;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    docEpochRef.current += 1;
+    editRevRef.current = 0;
+    savedRevRef.current = 0;
+    docRef.current = null;
     setDoc(null);
     setLrc("");
     setIssues([]);
@@ -164,7 +180,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
     void getTrackLyrics(trackId)
       .then((bundle) => {
         if (cancelled) return;
-        applyBundle(bundle);
+        applyLoadedBundle(bundle);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -180,11 +196,19 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
     return () => {
       cancelled = true;
     };
-    // applyBundle only uses stable setters.
+    // applyLoadedBundle only uses stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackId, reloadToken]);
 
-  function applyBundle(bundle: LyricsBundle, _options?: { keepBaseline?: boolean }): void {
+  function applyLoadedBundle(bundle: LyricsBundle): void {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    docEpochRef.current += 1;
+    editRevRef.current = 0;
+    savedRevRef.current = 0;
+    docRef.current = bundle.lyrics;
     setDoc(bundle.lyrics);
     setLrc(bundle.lrc);
     setIssues([]);
@@ -192,26 +216,75 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
     setError(null);
   }
 
-  function updateDoc(mutator: (current: LyricsDocument) => LyricsDocument): void {
-    setDoc((current) => (current ? mutator(current) : current));
-    setDirty(true);
-    setNotice(null);
+  function scheduleSave(track: string, delayMs: number): void {
     if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
-      void (async () => {
-        const current = docRef.current;
-        if (!trackId || !current) return;
+      autoSaveTimerRef.current = null;
+      const current = docRef.current;
+      if (!current || trackIdRef.current !== track) return;
+      const epoch = docEpochRef.current;
+      void enqueueSave(track, current, editRevRef.current, epoch);
+    }, delayMs);
+  }
+
+  function enqueueSave(
+    track: string,
+    snapshot: LyricsDocument,
+    rev: number,
+    epoch: number,
+  ): Promise<LyricsBundle | null> {
+    const task = saveChainRef.current
+      .catch(() => undefined)
+      .then(async (): Promise<LyricsBundle | null> => {
+        if (trackIdRef.current !== track || docEpochRef.current !== epoch) return null;
+        if (rev <= savedRevRef.current) return null;
+        setSaving(true);
         try {
-          const bundle = await saveTrackLyrics(trackId, current);
-          applyBundle(bundle, { keepBaseline: true });
-          setNotice("Изменения lyrics сохранены и применены к таймлайну.");
+          const bundle = await saveTrackLyrics(track, snapshot);
+          if (trackIdRef.current !== track || docEpochRef.current !== epoch) return bundle;
+          savedRevRef.current = rev;
+          setLrc(bundle.lrc);
+          setIssues([]);
+          setError(null);
+          if (rev === editRevRef.current) {
+            docRef.current = bundle.lyrics;
+            setDoc(bundle.lyrics);
+            setDirty(false);
+          } else {
+            setDirty(true);
+          }
+          setNotice(`Изменения сохранены и применены к таймлайну · v${bundle.lyrics.version}`);
           onManifest(bundle.manifest);
           onChanged?.();
-        } catch {
-          // keep dirty state; user can press Apply manually
+          return bundle;
+        } catch (err) {
+          if (trackIdRef.current === track && docEpochRef.current === epoch) {
+            setDirty(true);
+            setError(errorText(err));
+          }
+          return null;
+        } finally {
+          if (saveChainRef.current === task) setSaving(false);
         }
-      })();
-    }, 900);
+      });
+    saveChainRef.current = task;
+    return task;
+  }
+
+  function updateDoc(
+    mutator: (current: LyricsDocument) => LyricsDocument,
+    options?: { delayMs?: number },
+  ): void {
+    const current = docRef.current;
+    if (!current || !trackId) return;
+    const next = mutator(current);
+    docRef.current = next;
+    setDoc(next);
+    editRevRef.current += 1;
+    setDirty(true);
+    setNotice(null);
+    setError(null);
+    scheduleSave(trackId, options?.delayMs ?? 150);
   }
 
   function editLineText(lineIndex: number, text: string): void {
@@ -296,8 +369,8 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
         index: 0,
         start_ms: start,
         end_ms: Math.max(start + 200, end),
-        text: "",
-        raw_text: "",
+        text: "Новая строка",
+        raw_text: "Новая строка",
         confidence: 1,
         flags: [],
         words: [],
@@ -305,7 +378,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
       const lines = [...current.lines];
       lines.splice(afterIndex + 1, 0, line as any);
       return { ...current, lines: lines.map((l, i) => ({ ...l, index: i })) };
-    });
+    }, { delayMs: 0 });
   }
 
 
@@ -354,33 +427,28 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
   }
 
   async function handleSave(): Promise<LyricsBundle | null> {
-    if (!trackId || !doc || saving) return null;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const bundle = await saveTrackLyrics(trackId, doc);
-      applyBundle(bundle, { keepBaseline: true });
-      setNotice(`Сохранено · v${bundle.lyrics.version}`);
-      onManifest(bundle.manifest);
-      onChanged?.();
-      return bundle;
-    } catch (err) {
-      setError(errorText(err));
-      return null;
-    } finally {
-      setSaving(false);
+    if (!trackId || !docRef.current) return null;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     }
+    const current = docRef.current;
+    const rev = editRevRef.current;
+    if (rev <= savedRevRef.current) return null;
+    return enqueueSave(trackId, current, rev, docEpochRef.current);
   }
 
   async function handleValidate(): Promise<void> {
-    if (!trackId || !doc || validating) return;
+    const current = docRef.current;
+    if (!trackId || !current || validating) return;
     setValidating(true);
     setError(null);
     try {
-      const result = await validateTrackLyrics(trackId, doc);
+      const result = await validateTrackLyrics(trackId, current);
       setIssues(result.issues);
-      setDoc((current) => (current ? { ...current, flags: result.flags } : current));
+      const next = { ...current, flags: result.flags };
+      docRef.current = next;
+      setDoc((prev) => (prev ? { ...prev, flags: result.flags } : prev));
       setNotice(
         result.issues.length === 0
           ? "Проверка пройдена: замечаний нет."
@@ -400,8 +468,8 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
     setNotice(null);
     try {
       const bundle = await importTrackLyrics(trackId, file);
-      applyBundle(bundle);
-      setNotice(`Импортировано · v${bundle.lyrics.version}`);
+      applyLoadedBundle(bundle);
+      setNotice(`Импортировано и применено к таймлайну · v${bundle.lyrics.version}`);
       onManifest(bundle.manifest);
       onChanged?.();
     } catch (err) {
@@ -412,15 +480,13 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
   }
 
   async function handleExport(): Promise<void> {
-    if (!trackId || !doc || exporting) return;
+    if (!trackId || !docRef.current || exporting) return;
     setExporting(true);
     setError(null);
     try {
-      if (dirty) {
-        const bundle = await saveTrackLyrics(trackId, doc);
-        applyBundle(bundle);
-        onManifest(bundle.manifest);
-        onChanged?.();
+      if (editRevRef.current > savedRevRef.current) {
+        const bundle = await handleSave();
+        if (!bundle && editRevRef.current > savedRevRef.current) return;
       }
       const { blob, filename } = await exportTrackLyrics(trackId, exportFormat, enhanced);
       downloadBlob(blob, filename);
@@ -470,8 +536,12 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
 
   function createBlankDocument(): void {
     if (!trackId) return;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     const text = "Новая строка";
-    setDoc({
+    const next: LyricsDocument = {
       schema_version: 1,
       document_id: newDocumentId(),
       track_id: trackId,
@@ -493,12 +563,19 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
         },
       ],
       flags: EMPTY_FLAGS,
-    });
+    };
+    docEpochRef.current += 1;
+    editRevRef.current += 1;
+    docRef.current = next;
+    setDoc(next);
     setLrc("");
     setIssues([]);
     setSelected(0);
     setDirty(true);
-    setNotice("Черновик создан локально — нажмите «Сохранить» (Ctrl+S).");
+    setNotice("Создаём текст и применяем к таймлайну…");
+    void enqueueSave(trackId, next, editRevRef.current, docEpochRef.current).then((bundle) => {
+      if (bundle) setNotice("Текст создан, сохранён и применён к таймлайну.");
+    });
   }
 
   // Editor hotkeys: Ctrl+S save, [ / ] nudge selected line.
@@ -593,14 +670,15 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
           >
             Импорт
           </button>
-          {doc && (
+          {dirty && (
             <button
               type="button"
               className="editor-chip-btn editor-chip-primary"
-              disabled={saving || !dirty}
+              disabled={saving}
               onClick={() => void handleSave()}
+              title="Повторить сохранение"
             >
-              {saving ? "…" : "Применить изменения"}
+              {saving ? "Сохраняем…" : "Повторить сохранение"}
             </button>
           )}
         </div>
@@ -636,7 +714,6 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
           {pendingTimelineNotice && (
             <div className="editor-lrc-notice" style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
               <span>{pendingTimelineNotice}</span>
-              <button type="button" className="editor-chip-btn editor-chip-primary" onClick={onApplyPendingTimeline}>Применить изменения</button>
               <button type="button" className="editor-chip-btn" onClick={onRollbackPendingTimeline}>Откатить назад</button>
             </div>
           )}
@@ -681,22 +758,21 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
             </button>
           </div>
 
-          <div className="editor-lrc-tools" style={{display:"flex", gap:8, flexWrap:"wrap", alignItems:"center", margin:"8px 0"}}>
-            <label style={{display:"inline-flex", gap:6, alignItems:"center"}}>
-              <span style={{fontSize:12, opacity:.8}}>Сдвиг от выбранной (мс)</span>
-              <input type="number" step="50" value={shiftMs} onChange={(e)=>setShiftMs(Number(e.target.value||0))} style={{width:90}} />
+          <div className="editor-lrc-tools editor-lrc-tools-compact">
+            <label className="editor-lrc-shift">
+              <span>Сдвиг от выбранной</span>
+              <input type="number" step="50" value={shiftMs} onChange={(e)=>setShiftMs(Number(e.target.value||0))} />
+              <span className="editor-lrc-ms-unit">мс</span>
             </label>
-            <button type="button" className="editor-chip-btn" onClick={()=>shiftFromSelected(shiftMs)}>Сдвинуть вниз</button>
-            <span style={{width:12}} />
-            <input type="text" placeholder="Найти" value={findText} onChange={(e)=>setFindText(e.target.value)} style={{width:140}} />
-            <input type="text" placeholder="Заменить" value={replaceText} onChange={(e)=>setReplaceText(e.target.value)} style={{width:140}} />
-            <button type="button" className="editor-chip-btn" onClick={replaceInLyrics} disabled={!findText}>Заменить всё</button>
+            <button type="button" className="editor-chip-btn" onClick={()=>shiftFromSelected(shiftMs)}>Сдвинуть</button>
+            <input className="editor-lrc-find" type="text" placeholder="Найти" value={findText} onChange={(e)=>setFindText(e.target.value)} />
+            <input className="editor-lrc-find" type="text" placeholder="Заменить" value={replaceText} onChange={(e)=>setReplaceText(e.target.value)} />
+            <button type="button" className="editor-chip-btn" onClick={replaceInLyrics} disabled={!findText}>Заменить</button>
           </div>
           {notice && <div className="editor-lrc-notice">{notice}</div>}
           {pendingTimelineNotice && (
             <div className="editor-lrc-notice" style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
               <span>{pendingTimelineNotice}</span>
-              <button type="button" className="editor-chip-btn editor-chip-primary" onClick={onApplyPendingTimeline}>Применить изменения</button>
               <button type="button" className="editor-chip-btn" onClick={onRollbackPendingTimeline}>Откатить назад</button>
             </div>
           )}
@@ -715,35 +791,39 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
                   }`}
                 >
                   <div className="editor-lrc-line-head">
-                    <div className="editor-lrc-line-times" style={{display:"flex", gap:6, alignItems:"center", flexWrap:"wrap"}}>
+                    <div className="editor-lrc-line-times editor-lrc-line-times-compact">
                       <button
                         type="button"
                         className="editor-lrc-time-btn"
                         title="Перейти к строке"
                         onClick={() => seekToLine(index)}
                       >
-                        {formatMs(line.start_ms)} → {formatMs(line.end_ms)}
+                        {formatMs(line.start_ms)}→{formatMs(line.end_ms)}
                       </button>
-                      <input
-                        type="number"
-                        step="10"
-                        min={0}
-                        value={line.start_ms}
-                        title="Начало (мс)"
-                        onFocus={() => setSelected(index)}
-                        onChange={(e) => setLineTiming(index, "start_ms", Number(e.target.value || 0))}
-                        style={{width:84}}
-                      />
-                      <input
-                        type="number"
-                        step="10"
-                        min={0}
-                        value={line.end_ms}
-                        title="Конец (мс)"
-                        onFocus={() => setSelected(index)}
-                        onChange={(e) => setLineTiming(index, "end_ms", Number(e.target.value || 0))}
-                        style={{width:84}}
-                      />
+                      <label className="editor-lrc-ms">
+                        <span>с</span>
+                        <input
+                          type="number"
+                          step="10"
+                          min={0}
+                          value={line.start_ms}
+                          title="Начало (мс)"
+                          onFocus={() => setSelected(index)}
+                          onChange={(e) => setLineTiming(index, "start_ms", Number(e.target.value || 0))}
+                        />
+                      </label>
+                      <label className="editor-lrc-ms">
+                        <span>по</span>
+                        <input
+                          type="number"
+                          step="10"
+                          min={0}
+                          value={line.end_ms}
+                          title="Конец (мс)"
+                          onFocus={() => setSelected(index)}
+                          onChange={(e) => setLineTiming(index, "end_ms", Number(e.target.value || 0))}
+                        />
+                      </label>
                     </div>
 
                     <div className="editor-lrc-line-btns">
@@ -816,7 +896,7 @@ export function LrcStudio({ projectId, manifest, onManifest, onChanged, pendingT
                       },
                     ],
                   };
-                })
+                }, { delayMs: 0 })
               }
             >
               + Строка

@@ -462,11 +462,13 @@ class RenderService:
                 current = ov_out
                 ov_idx += 1
 
-        current = self._append_effect_overlays(edl=edl, current=current, parts=parts)
-
-        # Burn subtitles (ASS). Use a simple filename with cwd=out_dir to avoid Windows path escaping.
+        # Burn subtitles (ASS) before FX so timeline effects apply to subtitles/text too.
+        # Use a simple filename with cwd=out_dir to avoid Windows path escaping.
         ass_name = ass_path.name.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        parts.append(f"[{current}]ass=filename='{ass_name}'[vout]")
+        parts.append(f"[{current}]ass=filename='{ass_name}'[vsub]")
+
+        current = self._append_effect_overlays(edl=edl, current="vsub", parts=parts)
+        parts.append(f"[{current}]copy[vout]")
         return ";".join(parts)
 
     def _append_effect_overlays(
