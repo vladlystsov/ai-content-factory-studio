@@ -190,6 +190,27 @@
   color: var(--muted, #8e9aa8);
 }
 
+.editor-selection-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid #5b52a8;
+  border-radius: 999px;
+  background: #2b2840;
+}
+.editor-selection-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e4deff;
+}
+.editor-selection-bar .btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  min-height: 0;
+}
+
 .editor-phone {
   position: relative;
   justify-self: center;
@@ -2654,3 +2675,7 @@
 .editor-lib-add { position:absolute; right:4px; bottom:4px; width:20px; height:20px; border-radius:6px; border:1px solid rgba(255,255,255,0.2); background:#2f6feb; color:#fff; cursor:pointer; font-size:14px; line-height:18px; padding:0; }
 .editor-lib-add:disabled { opacity:.5; cursor:default; }
 .editor-footage-thumb-fallback { width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:#8d939c; font-size:16px; background:linear-gradient(180deg,#2a2d33,#1f2228); }
+
+/* Timeline multi-select */
+.editor-clip.is-selected.is-primary-selected { outline-color: #ffffff; }
+.editor-clip.is-selected:not(.is-primary-selected) { box-shadow: inset 0 0 0 2px rgba(201, 192, 255, 0.35); }
