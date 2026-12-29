@@ -1910,6 +1910,91 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     setDropNotice("Разрез поддерживается для видео/аудио/FX/субтитров.");
   };
 
+  const copySelectedItem = () => {
+    const it = selectedItemRef.current || selectedItem;
+    if (!it || !bundleRef.current?.edl) return;
+    const edl:any = bundleRef.current.edl;
+    if (it.kind === 'video' && !String(it.id).startsWith('fx-') && it.videoTrackIndex != null && it.videoSegmentIndex != null) {
+      const seg = edl.video_tracks?.[it.videoTrackIndex]?.segments?.[it.videoSegmentIndex];
+      if (seg) clipClipboardRef.current = { kind:'video', trackIndex: it.videoTrackIndex, item: JSON.parse(JSON.stringify(seg)) };
+    } else if (String(it.id).startsWith('fx-')) {
+      const idx = Number((it.payload as any)?.overlayIndex ?? parseInt(String(it.id).replace('fx-',''),10));
+      const ov = (edl.overlays ?? [])[idx];
+      if (ov) clipClipboardRef.current = { kind:'fx', item: JSON.parse(JSON.stringify(ov)) };
+    } else if (it.kind === 'audio' && String(it.id).startsWith('a-extra-')) {
+      const idx = Number(String(it.id).replace('a-extra-',''));
+      const at = (edl.audio_tracks ?? [])[idx];
+      if (at) clipClipboardRef.current = { kind:'audio', item: JSON.parse(JSON.stringify(at)) };
+    } else if (it.kind === 'subtitle' && it.subtitleIndex != null) {
+      const ev = (previewRef.current?.subtitle_events ?? [])[it.subtitleIndex];
+      if (ev) clipClipboardRef.current = { kind:'subtitle', item: JSON.parse(JSON.stringify(ev)) };
+    }
+    if (clipClipboardRef.current) setDropNotice('Скопировано.');
+  };
+
+  const pasteClipboardItem = async () => {
+    const clip = clipClipboardRef.current;
+    if (!clip || !bundleRef.current?.edl || !trackId) return;
+    const edl:any = bundleRef.current.edl;
+    const ph = playheadRef.current;
+    if (clip.kind === 'video') {
+      const ti = Math.min(clip.trackIndex ?? 0, (edl.video_tracks?.length ?? 1) - 1);
+      const vt = edl.video_tracks?.[ti]; if (!vt) return;
+      const seg = { ...clip.item };
+      const dur = Math.max(0.1, Number(seg.timeline_end) - Number(seg.timeline_start));
+      seg.timeline_start = ph; seg.timeline_end = ph + dur;
+      const segs = [...vt.segments, seg].sort((a:any,b:any)=>a.timeline_start-b.timeline_start);
+      const vts = [...edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
+      const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
+      setBundle(next as any, { history: true }); bundleRef.current = next as any;
+      await ds.saveEdl(trackId, expandEdlToFit(next.edl)); onChanged?.(); refresh();
+    } else if (clip.kind === 'fx') {
+      const ov = { ...clip.item };
+      const dur = Math.max(0.1, Number(ov.end ?? 1) - Number(ov.start ?? 0));
+      ov.start = ph; ov.end = ph + dur;
+      const overlays = [ ...((edl.overlays ?? []) as any[]), ov ];
+      const next = { ...bundleRef.current, edl: { ...edl, overlays } };
+      setBundle(next as any, { history: true }); bundleRef.current = next as any;
+      await ds.saveEdl(trackId, expandEdlToFit(next.edl as any)); onChanged?.(); refresh();
+    } else if (clip.kind === 'audio') {
+      const at = { ...clip.item };
+      const dur = Math.max(0.1, Number(at.out) - Number(at.in));
+      at.timeline_start = ph; at.timeline_end = ph + dur;
+      const tracks = [ ...((edl.audio_tracks ?? []) as any[]), at ];
+      const next = { ...bundleRef.current, edl: { ...edl, audio_tracks: tracks } };
+      setBundle(next as any, { history: true }); bundleRef.current = next as any;
+      await ds.saveEdl(trackId, expandEdlToFit(next.edl as any)); onChanged?.(); refresh();
+    } else if (clip.kind === 'subtitle') {
+      const base = clip.item;
+      const dur = Math.max(0.2, Number(base.end) - Number(base.start));
+      const ev = { start: ph, end: ph + dur, text: String(base.text || '') };
+      setPreview((prev) => { const cur = prev ?? { edl: bundle?.edl as any, subtitle_events: [], proxy_urls: {}, audio_url: audioUrl }; return { ...cur, subtitle_events: [...(cur.subtitle_events ?? []), ev].sort((a,b)=>a.start-b.start) }; });
+      // save lyrics best-effort by adding a line at end
+      try {
+        const b = await getTrackLyrics(trackId); const doc = b.lyrics as any;
+        const last = doc.lines[doc.lines.length - 1]; const nextIndex = (last?.index ?? 0) + 1;
+        const line: any = { index: nextIndex, text: ev.text, raw_text: ev.text, start_ms: Math.round(ev.start*1000), end_ms: Math.round(ev.end*1000), words: [], confidence: null, flags: [] };
+        await saveTrackLyrics(trackId, { ...doc, lines: [...doc.lines, line] } as any);
+      } catch { /* ignore */ }
+      onChanged?.(); refresh();
+    }
+    setDropNotice('Вставлено.');
+  };
+
+  const copyPasteRef = useRef({ copy: () => {}, paste: async () => {} });
+  copyPasteRef.current = { copy: copySelectedItem, paste: pasteClipboardItem };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === "c") { e.preventDefault(); copyPasteRef.current.copy(); }
+      if ((e.ctrlKey || e.metaKey) && key === "v") { e.preventDefault(); void copyPasteRef.current.paste(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const duplicateSelectedItem = async () => {
     if (!selectedItem || !bundle?.edl || !trackId) return;
     if (selectedItem.kind === "video" && String(selectedItem.id).startsWith("fx-")) {
@@ -2183,6 +2268,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   const subTransformInitRef = useRef<string | null>(null);
   const subTransformRef = useRef(subTransform);
   useEffect(() => { subTransformRef.current = subTransform; }, [subTransform]);
+  const clipClipboardRef = useRef<any>(null);
   useEffect(() => {
     if (!trackId || !bundle?.edl) return;
     if (subTransformInitRef.current === trackId) return;
