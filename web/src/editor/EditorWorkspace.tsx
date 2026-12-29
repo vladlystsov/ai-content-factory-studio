@@ -648,8 +648,13 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const id = `s-${i}`;
       out.push({ id, kind: "subtitle", trackId: itemTrackMap[id] ?? "strack-0", start: ev.start, end: ev.end, label: ev.text || "(пусто)", subtitleIndex: i });
     }
+    const assetDuration = (assetId?: string): number => {
+      const ref = (manifest.assets ?? []).find((a) => a.id === assetId);
+      const dur = Number(ref?.duration_sec ?? 0);
+      return Number.isFinite(dur) && dur > 0 ? dur : 0;
+    };
     if (audioUrl) {
-      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "atrack-main", start: 0, end: duration, label: manifest.track?.title || "Аудио", assetId: bundle?.edl?.audio?.asset_id, payload: { src: audioUrl, volume: (bundle?.edl?.audio as any)?.volume ?? 1, fadeIn: bundle?.edl?.audio?.fade_in ?? 0, fadeOut: bundle?.edl?.audio?.fade_out ?? 0 } });
+      out.push({ id: "a-main", kind: "audio", trackId: itemTrackMap["a-main"] ?? "atrack-main", start: 0, end: duration, label: manifest.track?.title || "Аудио", assetId: bundle?.edl?.audio?.asset_id, payload: { src: audioUrl, volume: (bundle?.edl?.audio as any)?.volume ?? 1, fadeIn: bundle?.edl?.audio?.fade_in ?? 0, fadeOut: bundle?.edl?.audio?.fade_out ?? 0, inSec: 0, outSec: duration, sourceDurationSec: Math.max(duration, assetDuration(bundle?.edl?.audio?.asset_id)) } });
     }
     const extraAudio = bundle?.edl?.audio_tracks ?? [];
     for (let i = 0; i < extraAudio.length; i++) {
@@ -657,7 +662,10 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       const tStart = at.timeline_start ?? 0;
       const tEnd = at.timeline_end ?? Math.max(tStart, (at.out - at.in) + tStart);
       const src = at.asset_id ? `/api/assets/${at.asset_id}/stream` : "";
-      out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}`, assetId: at.asset_id, payload: { src, volume: at.volume ?? 1, fadeIn: at.fade_in ?? 0, fadeOut: at.fade_out ?? 0 } });
+      const inSec = Number(at.in ?? 0);
+      const outSec = Number(at.out ?? (inSec + Math.max(0, tEnd - tStart)));
+      const srcDur = assetDuration(at.asset_id);
+      out.push({ id: `a-extra-${i}`, kind: "audio", trackId: itemTrackMap[`a-extra-${i}`] ?? `atrack-${i + 1}`, start: tStart, end: Math.min(duration, tEnd), label: `Аудио ${i + 2}`, assetId: at.asset_id, payload: { src, volume: at.volume ?? 1, fadeIn: at.fade_in ?? 0, fadeOut: at.fade_out ?? 0, inSec, outSec, sourceDurationSec: Math.max(srcDur, outSec) } });
     }
     const overlays = ((bundle?.edl as any)?.overlays ?? []) as any[];
     for (let i = 0; i < overlays.length; i++) {
@@ -675,7 +683,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       } as any);
     }
     return out;
-  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, bundle?.edl?.audio_tracks, bundle?.edl?.audio, (bundle?.edl as any)?.overlays]);
+  }, [videoTracks, events, audioUrl, duration, footage, itemTrackMap, manifest.track?.title, manifest.assets, bundle?.edl?.audio_tracks, bundle?.edl?.audio, (bundle?.edl as any)?.overlays]);
 
   const timelineDuration = useMemo(() => {
     const ends = items.map((it) => it.end);
@@ -1375,7 +1383,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const onItemPointerDown = (e: React.PointerEvent, item: TimelineItem, mode: "move" | "resize-l" | "resize-r") => {
     e.stopPropagation();
     setSelectedItemId(item.id);
-    if (item.kind === "video") dragSnapshotRef.current = bundleRef.current;
+    if (item.kind === "video" || (item.kind === "audio" && item.id.startsWith("a-extra-"))) dragSnapshotRef.current = bundleRef.current;
     dragItemRef.current = { id: item.id, kind: item.kind, startX: e.clientX, startY: e.clientY, origStart: item.start, origEnd: item.end, mode, moved: false };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -1404,12 +1412,45 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       if (!at) return prev;
       const origStart = dragItemRef.current?.origStart ?? Number(at.timeline_start ?? 0);
       const origEnd = dragItemRef.current?.origEnd ?? Number(at.timeline_end ?? (origStart + (Number(at.out)-Number(at.in))));
+      const origIn = Number(at.in ?? 0);
+      const origOut = Number(at.out ?? (origIn + Math.max(0, origEnd - origStart)));
       const minDur = 0.2;
-      let ns = origStart; let ne = origEnd;
-      if (mode === "move") { ns = clamp(origStart + dxSec, 0, Math.max(0, duration - minDur)); ne = ns + (origEnd - origStart); }
-      else if (mode === "resize-l") { ns = clamp(origStart + dxSec, 0, origEnd - minDur); ne = origEnd; }
-      else { ns = origStart; ne = clamp(origEnd + dxSec, origStart + minDur, Math.max(duration, origStart + minDur)); }
-      tracks[idx] = { ...at, timeline_start: ns, timeline_end: ne, in: Number(at.in), out: Number(at.in) + (ne-ns) };
+      const threshold = 10 / Math.max(10, zoom);
+      const pts = getSnapPoints(item.id);
+      const limit = Math.max(timelineDuration, duration, 30);
+      const payload = (item.payload ?? {}) as any;
+      const srcDur = Number(payload.sourceDurationSec ?? 0);
+      const sourceLimit = Number.isFinite(srcDur) && srcDur > 0 ? Math.max(srcDur, origOut) : Infinity;
+      let ns = origStart;
+      let ne = origEnd;
+      let newIn = origIn;
+      let newOut = origOut;
+      if (mode === "move") {
+        const len = origEnd - origStart;
+        const maxStart = Math.max(0, limit - len);
+        ns = clamp(origStart + dxSec, 0, maxStart);
+        const snapped = snapValue(ns, pts, threshold);
+        if (snapped >= 0 && snapped <= maxStart) ns = snapped;
+        ne = ns + len;
+      } else if (mode === "resize-l") {
+        // Trimming from the left moves both the timeline start and the source in-point.
+        const minStart = Math.max(0, origStart - origIn);
+        const maxStart = origEnd - minDur;
+        ns = clamp(origStart + dxSec, minStart, maxStart);
+        const snapped = snapValue(ns, pts, threshold);
+        if (snapped >= minStart && snapped <= maxStart) ns = snapped;
+        newIn = Math.max(0, origIn + (ns - origStart));
+        ne = origEnd;
+      } else {
+        // Trimming from the right changes out-point and timeline end, keeping in-point fixed.
+        const minEnd = origStart + minDur;
+        const maxEnd = Math.max(minEnd, Math.min(limit, sourceLimit === Infinity ? limit : origStart + (sourceLimit - origIn)));
+        ne = clamp(origEnd + dxSec, minEnd, maxEnd);
+        const snapped = snapValue(ne, pts, threshold);
+        if (snapped >= minEnd && snapped <= maxEnd) ne = snapped;
+        newOut = newIn + (ne - origStart);
+      }
+      tracks[idx] = { ...at, timeline_start: ns, timeline_end: ne, in: newIn, out: newOut };
       const next = { ...prev, edl: { ...(prev.edl as any), audio_tracks: tracks } as any };
       bundleRef.current = next;
       return next;
@@ -1539,7 +1580,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     dragItemRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
     if (!drag.moved) {
-      if (drag.kind === "video") dragSnapshotRef.current = null;
+      if (drag.kind === "video" || drag.kind === "audio") dragSnapshotRef.current = null;
       return;
     }
 
@@ -1579,6 +1620,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
 
     if (drag.kind === "audio" && String(drag.id).startsWith("a-extra-") && trackId && bundleRef.current?.edl) {
+      const snapshot = dragSnapshotRef.current;
+      dragSnapshotRef.current = null;
+      if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
       try {
         let nextEdl = bundleRef.current.edl as any;
         if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l")) {
@@ -1598,8 +1642,17 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             setBundle(next, { history: false }); bundleRef.current = next;
           }
         }
+        const idx = parseInt(String(drag.id).replace('a-extra-',''), 10);
+        const at = (nextEdl.audio_tracks ?? [])[idx] as any;
+        if (at) {
+          const inSec = Number(at.in ?? 0);
+          const outSec = Number(at.out ?? 0);
+          if (drag.mode === "move") setDropNotice(`Аудио перемещено: ${Number(at.timeline_start ?? 0).toFixed(2)} с.`);
+          else setDropNotice(`Аудио обрезано: in ${inSec.toFixed(2)} с → out ${outSec.toFixed(2)} с (длина ${Math.max(0, outSec - inSec).toFixed(2)} с).`);
+        } else {
+          setDropNotice("Аудио обновлено.");
+        }
         await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
-        setDropNotice("Аудио обновлено.");
         onChanged?.();
       } catch (err) {
         setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить аудио");
@@ -3568,7 +3621,9 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                           onClick={(e) => { e.stopPropagation(); setSelectedItemId(it.id); setTab("Свойства"); }}
                           onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedItemId(it.id); setCtxMenu({ x: e.clientX, y: e.clientY, itemId: it.id }); }}
                         >
-                          <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
+                          {!(it.kind === "audio" && it.id === "a-main") && (
+                            <span className="editor-clip-handle editor-clip-handle-l" title={it.kind === "audio" && it.id.startsWith("a-extra-") ? "Потяните, чтобы обрезать начало (in)" : undefined} onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
+                          )}
                           <span className="editor-clip-label">{it.label}</span>
                           {it.kind === "video" && seg && (seg.keyframes?.length ?? 0) > 0 && (
                             <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 4 }} aria-hidden="true">
@@ -3600,18 +3655,34 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                           )}
                           {it.kind === "audio" && (() => {
                             const vol = getAudioVolume(it);
+                            const extraIdx = it.id.startsWith("a-extra-") ? parseInt(it.id.replace("a-extra-", ""), 10) : -1;
+                            const extraTrack = extraIdx >= 0 ? ((bundle?.edl?.audio_tracks ?? [])[extraIdx] as any) : null;
                             const fadeIn = it.id === 'a-main'
                               ? Number((bundle?.edl?.audio as any)?.fade_in ?? 0)
-                              : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(it.id.replace('a-extra-',''),10)]?.fade_in ?? (it.payload as any)?.fadeIn ?? 0);
+                              : Number(extraTrack?.fade_in ?? (it.payload as any)?.fadeIn ?? 0);
                             const fadeOut = it.id === 'a-main'
                               ? Number((bundle?.edl?.audio as any)?.fade_out ?? 0)
-                              : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(it.id.replace('a-extra-',''),10)]?.fade_out ?? (it.payload as any)?.fadeOut ?? 0);
+                              : Number(extraTrack?.fade_out ?? (it.payload as any)?.fadeOut ?? 0);
+                            const inSec = it.id === 'a-main' ? 0 : Number(extraTrack?.in ?? (it.payload as any)?.inSec ?? 0);
+                            const outSec = it.id === 'a-main'
+                              ? Math.max(0.1, it.end - it.start)
+                              : Number(extraTrack?.out ?? (it.payload as any)?.outSec ?? (inSec + Math.max(0.1, it.end - it.start)));
+                            const srcDur = Math.max(0.1, Number((it.payload as any)?.sourceDurationSec ?? 0), outSec);
+                            const trimSpan = Math.max(0.1, it.end - it.start);
                             const volY = Math.max(2, 28 - (Math.min(1.2, vol) / 1.2) * 24);
                             return (
                               <>
                                 <div className="editor-clip-waveform">
-                                  <Waveform src={String((it.payload as any)?.src || "")} height={28} volume={vol} fadeInSec={fadeIn} fadeOutSec={fadeOut} durationSec={Math.max(0.1, it.end - it.start)} />
+                                  <Waveform src={String((it.payload as any)?.src || "")} height={28} volume={vol} fadeInSec={fadeIn} fadeOutSec={fadeOut} durationSec={trimSpan} offsetSec={inSec} sourceDurationSec={srcDur} />
                                 </div>
+                                {it.id.startsWith("a-extra-") && (selected || dragItemRef.current?.id === it.id) && (
+                                  <span className="editor-audio-trim-badge" title="Выбранный фрагмент источника (in → out)">
+                                    In {inSec.toFixed(2)} · Out {outSec.toFixed(2)} · {(Math.max(0, outSec - inSec)).toFixed(2)} с
+                                  </span>
+                                )}
+                                {it.id.startsWith("a-extra-") && (
+                                  <span className="editor-audio-trim-region" aria-hidden="true" />
+                                )}
                                 <div className="editor-audio-volume-line" style={{ bottom: `${2 + (28 - volY)}px` }} />
                                 <div
                                   className="editor-audio-volume-handle"
@@ -3638,7 +3709,9 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                               </>
                             );
                           })()}
-                          <span className="editor-clip-handle editor-clip-handle-r" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-r"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
+                          {!(it.kind === "audio" && it.id === "a-main") && (
+                            <span className="editor-clip-handle editor-clip-handle-r" title={it.kind === "audio" && it.id.startsWith("a-extra-") ? "Потяните, чтобы обрезать конец (out)" : undefined} onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-r"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
+                          )}
                         </div>
                       );
                     })}

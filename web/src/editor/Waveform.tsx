@@ -8,6 +8,10 @@ type Props = {
   fadeInSec?: number;
   fadeOutSec?: number;
   durationSec?: number;
+  /** Offset in the source file (seconds) shown at the left edge of the clip. */
+  offsetSec?: number;
+  /** Full duration of the source file; when set the waveform displays the trimmed region. */
+  sourceDurationSec?: number;
   className?: string;
 };
 
@@ -92,7 +96,7 @@ async function loadPeaks(src: string, bars = 160, preferredAssetId?: string): Pr
   return p;
 }
 
-export const Waveform = memo(function Waveform({ src, assetId, height = 48, volume = 1, fadeInSec = 0, fadeOutSec = 0, durationSec = 0, className }: Props) {
+export const Waveform = memo(function Waveform({ src, assetId, height = 48, volume = 1, fadeInSec = 0, fadeOutSec = 0, durationSec = 0, offsetSec = 0, sourceDurationSec = 0, className }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [peaks, setPeaks] = useState<number[] | null>(() => peakCache.get(`${src}|160`) ?? null);
   const [err, setErr] = useState<string | null>(null);
@@ -132,6 +136,22 @@ export const Waveform = memo(function Waveform({ src, assetId, height = 48, volu
       return Math.max(0, Math.min(1.2, g));
     };
 
+    // Fade regions (visual hint matching the gain envelope).
+    if (fadeInSec > 0) {
+      const fadeW = Math.max(0, Math.min(w, (fadeInSec / dur) * w));
+      if (fadeW > 0.5) {
+        ctx.fillStyle = "rgba(120, 220, 255, 0.12)";
+        ctx.fillRect(0, 0, fadeW, h);
+      }
+    }
+    if (fadeOutSec > 0) {
+      const fadeW = Math.max(0, Math.min(w, (fadeOutSec / dur) * w));
+      if (fadeW > 0.5) {
+        ctx.fillStyle = "rgba(120, 220, 255, 0.12)";
+        ctx.fillRect(w - fadeW, 0, fadeW, h);
+      }
+    }
+
     // gain envelope line
     ctx.strokeStyle = "rgba(255, 210, 90, 0.85)";
     ctx.lineWidth = 1;
@@ -144,8 +164,22 @@ export const Waveform = memo(function Waveform({ src, assetId, height = 48, volu
     ctx.stroke();
 
     const bars = peaks ?? [];
+    const srcDur = sourceDurationSec > 0 ? sourceDurationSec : 0;
+    const srcOffset = Math.max(0, offsetSec);
     for (let x = 0; x < w; x++) {
-      const p = bars.length ? bars[Math.min(bars.length - 1, Math.floor((x / w) * bars.length))] : 0.05;
+      let p = 0.05;
+      if (bars.length) {
+        const u = x / Math.max(1, w - 1);
+        let sourcePos = u;
+        if (srcDur > 0) {
+          sourcePos = (srcOffset + u * dur) / srcDur;
+        } else if (srcOffset > 0) {
+          // No source length known: approximate using the trimmed clip span.
+          sourcePos = (srcOffset + u * dur) / Math.max(dur, srcOffset + dur);
+        }
+        const idx = Math.max(0, Math.min(bars.length - 1, Math.floor(sourcePos * bars.length)));
+        p = bars[idx] ?? 0.05;
+      }
       const g = gainAt(x);
       const amp = Math.max(1, p * (h - 4) * Math.min(1.2, Math.max(0.2, g)));
       ctx.fillStyle = "rgba(120, 220, 180, 0.85)";
@@ -162,7 +196,7 @@ export const Waveform = memo(function Waveform({ src, assetId, height = 48, volu
       ctx.font = "11px sans-serif";
       ctx.fillText("Waveform недоступна", 8, 14);
     }
-  }, [peaks, err, height, volume, fadeInSec, fadeOutSec, durationSec]);
+  }, [peaks, err, height, volume, fadeInSec, fadeOutSec, durationSec, offsetSec, sourceDurationSec]);
 
   return <canvas ref={canvasRef} className={className} style={{ width: "100%", height, display: "block" }} />;
 });

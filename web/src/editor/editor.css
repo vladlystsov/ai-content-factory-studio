@@ -2025,6 +2025,11 @@
 .editor-clip-audio .editor-clip-label { top:2px; bottom:auto; }
 .editor-audio-volume-handle { position:absolute; left:50%; transform:translateX(-50%); width:10px; height:10px; border-radius:50%; background:#ffd36a; border:1px solid rgba(0,0,0,.5); cursor:ns-resize; z-index:3; }
 .editor-audio-volume-line { position:absolute; left:0; right:0; height:1px; background:rgba(255,211,106,.7); pointer-events:none; }
+.editor-audio-trim-badge { position:absolute; top:2px; right:12px; z-index:4; font-size:10px; line-height:14px; padding:0 5px; border-radius:4px; background:rgba(8,12,16,.78); border:1px solid rgba(120,220,255,.45); color:#d8f4ff; pointer-events:none; white-space:nowrap; }
+.editor-audio-trim-region { position:absolute; left:10px; right:10px; top:14px; bottom:16px; border:1px dashed rgba(120,220,255,.32); border-radius:3px; pointer-events:none; z-index:1; }
+.editor-clip-audio.is-selected .editor-clip-handle { width:10px; background:rgba(120,220,255,.22); }
+.editor-clip-audio.is-selected .editor-clip-handle::after { content:""; position:absolute; left:4px; top:30%; bottom:30%; width:2px; border-radius:1px; background:rgba(216,244,255,.85); box-shadow:0 0 0 1px rgba(8,12,16,.35); }
+.editor-clip-audio .editor-clip-handle:hover { background:rgba(120,220,255,.45); }
 
 .editor-clip-video { padding-bottom: 18px; }
 .editor-clip-video-wave { position:absolute; left:0; right:0; bottom:2px; height:14px; opacity:.75; pointer-events:none; }
