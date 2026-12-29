@@ -362,10 +362,72 @@ class RenderService:
                 current = ov_out
                 ov_idx += 1
 
+        current = self._append_effect_overlays(edl=edl, current=current, parts=parts)
+
         # Burn subtitles (ASS). Use a simple filename with cwd=out_dir to avoid Windows path escaping.
         ass_name = ass_path.name.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
         parts.append(f"[{current}]ass=filename='{ass_name}'[vout]")
         return ";".join(parts)
+
+    def _append_effect_overlays(
+        self,
+        *,
+        edl: EditDecisionList,
+        current: str,
+        parts: list[str],
+    ) -> str:
+        """Apply timeline FX overlays (blur/glow/fade) to the composed video stream.
+
+        Overlays stay intentionally lightweight (plain dicts in EDL for backwards
+        compatibility). Unknown effect names and malformed entries are ignored so
+        existing projects keep rendering exactly as before.
+        """
+
+        def _clamp(value: float, low: float, high: float) -> float:
+            return max(low, min(high, value))
+
+        for index, overlay in enumerate(edl.overlays or []):
+            if not isinstance(overlay, dict):
+                continue
+            kind = str(overlay.get("type") or "effect").strip().lower()
+            if kind not in {"effect", "fx"}:
+                continue
+            name = str(overlay.get("name") or "").strip().lower()
+            try:
+                start = float(overlay.get("start", 0.0) or 0.0)
+                end = float(overlay.get("end", 0.0) or 0.0)
+                opacity = float(overlay.get("opacity", 1.0) if overlay.get("opacity") is not None else 1.0)
+            except (TypeError, ValueError):
+                continue
+            if not (start == start and end == end and opacity == opacity):  # NaN guard
+                continue
+            start = _clamp(start, 0.0, edl.duration_sec)
+            end = _clamp(end, 0.0, edl.duration_sec)
+            opacity = _clamp(opacity, 0.0, 1.0)
+            if end <= start + 1e-3 or opacity <= 0.01:
+                continue
+            enable = f"enable='between(t,{start:.6f},{end:.6f})'"
+            out = f"vfx{index}"
+            if "blur" in name or "размыт" in name:
+                radius = 2.0 + opacity * 18.0
+                parts.append(
+                    f"[{current}]boxblur=luma_radius={radius:.3f}:luma_power=1:{enable}[{out}]"
+                )
+                current = out
+            elif "glow" in name or "свеч" in name or "neon" in name:
+                base = f"fxglow_base{index}"
+                glow = f"fxglow_blur{index}"
+                parts.append(f"[{current}]split[{base}][{glow}]")
+                parts.append(f"[{glow}]gblur=sigma={6.0 + opacity * 18.0:.3f}[{glow}b]")
+                parts.append(
+                    f"[{base}][{glow}b]blend=all_mode=screen:all_opacity={opacity:.3f}:{enable}[{out}]"
+                )
+                current = out
+            elif "fade" in name or "затемн" in name or "dim" in name:
+                brightness = -0.18 * opacity
+                parts.append(f"[{current}]eq=brightness={brightness:.3f}:{enable}[{out}]")
+                current = out
+        return current
 
     def _build_audio_filter(self, edl: EditDecisionList, *, extra_audio_labels: list[tuple[object, str]] | None = None) -> str:
         ain = edl.audio.in_sec
