@@ -13,6 +13,7 @@ from app.contracts import (
     Fragment,
     GenreInfo,
     Hook,
+    Keyframe,
     KeyInfo,
     LyricsDocument,
     LyricsLine,
@@ -243,6 +244,38 @@ def test_edl_validation() -> None:
     broken["video_tracks"][0]["segments"][1]["timeline_start"] = 9.0
     with pytest.raises(ValidationError):
         EditDecisionList.model_validate(broken)
+
+
+def test_video_segment_keyframes_validation() -> None:
+    segment = VideoSegment(
+        asset_id="v1",
+        timeline_start=2.0,
+        timeline_end=6.0,
+        keyframes=[
+            Keyframe(time=0.0, opacity=1.0, scale=1.0, pos_x=0.0),
+            Keyframe(time=4.0, opacity=0.2, scale=1.5, pos_x=40.0),
+        ],
+        **{"in": 0.0, "out": 4.0},
+    )
+    assert segment.keyframes[1].scale == 1.5
+
+    with pytest.raises(ValidationError):
+        VideoSegment(
+            asset_id="v1",
+            timeline_start=2.0,
+            timeline_end=6.0,
+            keyframes=[Keyframe(time=5.0, opacity=0.5)],
+            **{"in": 0.0, "out": 4.0},
+        )
+
+    with pytest.raises(ValidationError):
+        VideoSegment(
+            asset_id="v1",
+            timeline_start=2.0,
+            timeline_end=6.0,
+            keyframes=[Keyframe(time=2.0, opacity=0.5), Keyframe(time=1.0, opacity=1.0)],
+            **{"in": 0.0, "out": 4.0},
+        )
 
 
 def test_edl_rejects_subtitle_outside_duration() -> None:

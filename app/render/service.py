@@ -199,6 +199,55 @@ class RenderService:
         # auto: prefer NVENC, then CPU
         return ["h264_nvenc", "libx264"]
 
+    @staticmethod
+    def _format_number(value: float) -> str:
+        text = f"{value:.6f}".rstrip("0").rstrip(".")
+        return "0" if text in {"", "-0"} else text
+
+    @classmethod
+    def _piecewise_linear_expr(cls, points: list[tuple[float, float]], *, time_var: str) -> str:
+        ordered = sorted(points, key=lambda item: item[0])
+        if not ordered:
+            return "0"
+        if len(ordered) == 1:
+            return cls._format_number(ordered[0][1])
+        last_time, last_value = ordered[-1]
+        expr = cls._format_number(last_value)
+        for index in range(len(ordered) - 2, -1, -1):
+            t0, v0 = ordered[index]
+            t1, v1 = ordered[index + 1]
+            if abs(v1 - v0) < 1e-9:
+                segment = cls._format_number(v0)
+            else:
+                dt = cls._format_number(t1 - t0)
+                segment = (
+                    f"({cls._format_number(v0)}+({cls._format_number(v1 - v0)})"
+                    f"*({time_var}-{cls._format_number(t0)})/{dt})"
+                )
+            expr = f"if(lt({time_var},{cls._format_number(t1)}),{segment},{expr})"
+        first_time, first_value = ordered[0]
+        if first_time > 1e-9:
+            expr = f"if(lt({time_var},{cls._format_number(first_time)}),{cls._format_number(first_value)},{expr})"
+        return expr
+
+    @classmethod
+    def _keyframe_expr(
+        cls,
+        segment: Any,
+        attr: str,
+        *,
+        time_var: str,
+    ) -> str | None:
+        points: list[tuple[float, float]] = []
+        for keyframe in getattr(segment, "keyframes", None) or []:
+            value = getattr(keyframe, attr, None)
+            if value is None:
+                continue
+            points.append((float(keyframe.time), float(value)))
+        if not points:
+            return None
+        return cls._piecewise_linear_expr(points, time_var=time_var)
+
     def _build_filter_complex(
         self,
         *,
@@ -235,10 +284,16 @@ class RenderService:
             pos_y = float(getattr(segment, "pos_y", 0.0) or 0.0)
             rot = float(getattr(segment, "rotation", 0.0) or 0.0)
             seg_scale = float(getattr(segment, "scale", 1.0) or 1.0)
+            opacity = max(0.0, min(1.0, float(getattr(segment, "opacity", 1.0) or 0.0)))
             crop_top = max(0.0, min(45.0, float(getattr(segment, "crop_top", 0.0) or 0.0)))
             crop_bottom = max(0.0, min(45.0, float(getattr(segment, "crop_bottom", 0.0) or 0.0)))
             crop_left = max(0.0, min(45.0, float(getattr(segment, "crop_left", 0.0) or 0.0)))
             crop_right = max(0.0, min(45.0, float(getattr(segment, "crop_right", 0.0) or 0.0)))
+            pos_x_expr = self._keyframe_expr(segment, "pos_x", time_var="t")
+            pos_y_expr = self._keyframe_expr(segment, "pos_y", time_var="t")
+            rot_expr = self._keyframe_expr(segment, "rotation", time_var="t")
+            scale_expr = self._keyframe_expr(segment, "scale", time_var="t")
+            opacity_expr = self._keyframe_expr(segment, "opacity", time_var="T")
             filters = [
                 f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
                 "setpts=PTS-STARTPTS",
@@ -260,23 +315,51 @@ class RenderService:
                 ch = min(ch, height - cy)
                 filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
                 filters.append(f"scale={width}:{height}")
-            if abs(seg_scale - 1.0) > 1e-3:
+            if scale_expr is not None:
+                filters.append(
+                    f"scale=w='max(2,iw*({scale_expr}))':h='max(2,ih*({scale_expr}))':eval=frame"
+                )
+            elif abs(seg_scale - 1.0) > 1e-3:
                 sw = max(2, int(width * seg_scale))
                 sh = max(2, int(height * seg_scale))
                 filters.append(f"scale={sw}:{sh}")
-            if abs(rot) > 1e-3:
+            if rot_expr is not None:
+                filters.append(
+                    f"rotate='({rot_expr})*0.017453292519943295':fillcolor=black@0:ow=rotw(iw):oh=roth(ih)"
+                )
+            elif abs(rot) > 1e-3:
                 filters.append(f"rotate={rot * 3.141592653589793 / 180.0}:fillcolor=black@0:ow=rotw(iw):oh=roth(ih)")
-            has_transform = abs(pos_x) > 1e-3 or abs(pos_y) > 1e-3 or abs(seg_scale - 1.0) > 1e-3 or abs(rot) > 1e-3
+            has_transform = (
+                pos_x_expr is not None
+                or pos_y_expr is not None
+                or scale_expr is not None
+                or rot_expr is not None
+                or opacity_expr is not None
+                or abs(pos_x) > 1e-3
+                or abs(pos_y) > 1e-3
+                or abs(seg_scale - 1.0) > 1e-3
+                or abs(rot) > 1e-3
+                or opacity < 0.999
+            )
             if has_transform:
                 base = f"v{index}src"
-                filters.extend(["setsar=1", f"fps={fps}", f"format=rgba[{base}]"])
+                filters.extend(["setsar=1", f"fps={fps}", "format=rgba"])
+                if opacity_expr is not None:
+                    filters.append(
+                        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opacity_expr})'"
+                    )
+                elif opacity < 0.999:
+                    filters.append(f"colorchannelmixer=aa={opacity:.3f}")
+                filters[-1] = filters[-1] + f"[{base}]"
                 parts.append(",".join(filters))
                 # overlay transformed segment on black canvas
                 parts.append(
                     f"color=c=black:s={width}x{height}:r={fps}:d={(max(0.001, (segment.timeline_end-segment.timeline_start))):.6f},format=rgba,setsar=1[v{index}bg]"
                 )
+                x_expr = pos_x_expr if pos_x_expr is not None else f"{pos_x:.3f}"
+                y_expr = pos_y_expr if pos_y_expr is not None else f"{pos_y:.3f}"
                 parts.append(
-                    f"[v{index}bg][{base}]overlay=x='(W-w)/2+{pos_x:.3f}':y='(H-h)/2+{pos_y:.3f}':eof_action=pass,format=yuv420p[{out}]"
+                    f"[v{index}bg][{base}]overlay=x='(W-w)/2+({x_expr})':y='(H-h)/2+({y_expr})':eof_action=pass,format=yuv420p[{out}]"
                 )
             else:
                 filters.extend(["setsar=1", f"fps={fps}", f"format=yuv420p[{out}]"])
@@ -322,6 +405,12 @@ class RenderService:
                 crop_bottom = max(0.0, min(45.0, float(getattr(segment, "crop_bottom", 0.0) or 0.0)))
                 crop_left = max(0.0, min(45.0, float(getattr(segment, "crop_left", 0.0) or 0.0)))
                 crop_right = max(0.0, min(45.0, float(getattr(segment, "crop_right", 0.0) or 0.0)))
+                local_time = f"(t-{segment.timeline_start:.6f})"
+                pos_x_expr = self._keyframe_expr(segment, "pos_x", time_var=local_time)
+                pos_y_expr = self._keyframe_expr(segment, "pos_y", time_var=local_time)
+                rot_expr = self._keyframe_expr(segment, "rotation", time_var="t")
+                scale_expr = self._keyframe_expr(segment, "scale", time_var="t")
+                opacity_expr = self._keyframe_expr(segment, "opacity", time_var="T")
                 filters = [
                     f"[{label}]trim=start={segment.in_sec:.6f}:end={segment.out_sec:.6f}",
                     "setpts=PTS-STARTPTS",
@@ -342,22 +431,33 @@ class RenderService:
                     ch = min(ch, height - cy)
                     filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
                     filters.append(f"scale={width}:{height}")
-                if abs(seg_scale - 1.0) > 1e-3:
+                if scale_expr is not None:
+                    filters.append(
+                        f"scale=w='max(2,iw*({scale_expr}))':h='max(2,ih*({scale_expr}))':eval=frame"
+                    )
+                elif abs(seg_scale - 1.0) > 1e-3:
                     sw = max(2, int(width * seg_scale))
                     sh = max(2, int(height * seg_scale))
                     filters.append(f"scale={sw}:{sh}")
-                if abs(rot) > 1e-3:
+                if rot_expr is not None:
+                    filters.append(
+                        f"rotate='({rot_expr})*0.017453292519943295':fillcolor=black@0:ow=rotw(iw):oh=roth(ih)"
+                    )
+                elif abs(rot) > 1e-3:
                     filters.append(f"rotate={rot * 3.141592653589793 / 180.0}:fillcolor=black@0:ow=rotw(iw):oh=roth(ih)")
-                filters.extend([
-                    "setsar=1",
-                    f"fps={fps}",
-                    "format=rgba",
-                    f"colorchannelmixer=aa={opacity:.3f}",
-                    f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]",
-                ])
+                filters.extend(["setsar=1", f"fps={fps}", "format=rgba"])
+                if opacity_expr is not None:
+                    filters.append(
+                        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opacity_expr})'"
+                    )
+                else:
+                    filters.append(f"colorchannelmixer=aa={opacity:.3f}")
+                filters.append(f"setpts=PTS+{segment.timeline_start:.6f}/TB[{ov_in}]")
                 parts.append(",".join(filters))
+                x_expr = pos_x_expr if pos_x_expr is not None else f"{pos_x:.3f}"
+                y_expr = pos_y_expr if pos_y_expr is not None else f"{pos_y:.3f}"
                 parts.append(
-                    f"[{current}][{ov_in}]overlay=x='(W-w)/2+{pos_x:.3f}':y='(H-h)/2+{pos_y:.3f}':eof_action=pass:enable='between(t,{segment.timeline_start:.6f},{segment.timeline_end:.6f})'[{ov_out}]"
+                    f"[{current}][{ov_in}]overlay=x='(W-w)/2+({x_expr})':y='(H-h)/2+({y_expr})':eof_action=pass:enable='between(t,{segment.timeline_start:.6f},{segment.timeline_end:.6f})'[{ov_out}]"
                 )
                 current = ov_out
                 ov_idx += 1

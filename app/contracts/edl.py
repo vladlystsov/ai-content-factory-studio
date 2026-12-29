@@ -38,6 +38,22 @@ class AudioTrack(ACFModel):
         return self
 
 
+class Keyframe(ACFModel):
+    """Animation keyframe for a video segment.
+
+    ``time`` is relative to the segment's timeline_start (seconds). Only
+    populated properties are interpolated; omitted properties fall back to the
+    segment's static value.
+    """
+
+    time: float = Field(ge=0)
+    opacity: float | None = Field(default=None, ge=0.0, le=1.0)
+    scale: float | None = Field(default=None, ge=0.1, le=4.0)
+    pos_x: float | None = None
+    pos_y: float | None = None
+    rotation: float | None = Field(default=None, ge=-180.0, le=180.0)
+
+
 class VideoSegment(ACFModel):
     asset_id: str
     in_sec: float = Field(alias="in", ge=0)
@@ -56,6 +72,7 @@ class VideoSegment(ACFModel):
     crop_bottom: float = Field(default=0.0, ge=0.0, le=45.0)
     crop_left: float = Field(default=0.0, ge=0.0, le=45.0)
     crop_right: float = Field(default=0.0, ge=0.0, le=45.0)
+    keyframes: list[Keyframe] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_range(self) -> VideoSegment:
@@ -65,6 +82,14 @@ class VideoSegment(ACFModel):
             raise ValueError("timeline_end must be greater than timeline_start")
         if self.zoom is not None and (self.zoom[0] <= 0 or self.zoom[1] <= 0):
             raise ValueError("zoom values must be positive")
+        duration = self.timeline_end - self.timeline_start
+        previous = -1.0
+        for keyframe in self.keyframes:
+            if keyframe.time < previous - 1e-6:
+                raise ValueError("keyframes must be sorted by time")
+            if keyframe.time > duration + 0.01:
+                raise ValueError("keyframe time must be within segment duration")
+            previous = keyframe.time
         return self
 
 
