@@ -102,6 +102,8 @@ const IconEyeOff = () => <Icon size={13}><path d="m3 3 18 18" /><path d="M10.6 5
 const IconVolume = () => <Icon size={13}><path d="M11 5 6 9H2v6h4l5 4Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></Icon>;
 const IconVolumeOff = () => <Icon size={13}><path d="M11 5 6 9H2v6h4l5 4Z" /><path d="m22 9-6 6" /><path d="m16 9 6 6" /></Icon>;
 const IconTrash = () => <Icon size={13}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /></Icon>;
+const IconScissors = () => <Icon size={14}><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="M20 4 8.1 15.9" /><path d="m20 20-8.2-8.2" /><path d="M8.1 8.1 20 20" /></Icon>;
+const IconCopy = () => <Icon size={14}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></Icon>;
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
 
@@ -325,6 +327,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const [pendingTimelineNotice, setPendingTimelineNotice] = useState<string | null>(null);
   const pendingLyricsRollbackRef = useRef<any | null>(null);
+  const subtitleTimingSaveRef = useRef<number | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [playing, setPlaying] = useState(false);
@@ -1843,12 +1846,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         try {
           const bundleL = await getTrackLyrics(trackId);
           const doc = bundleL.lyrics;
-          pendingLyricsRollbackRef.current = doc;
+          if (!pendingLyricsRollbackRef.current) pendingLyricsRollbackRef.current = doc;
           const deltaMs = Math.round(delta * 1000);
           const selectedLines = new Set<number>();
           for (const m of subMembers) {
             let idx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - Math.round(m.start * 1000)) < 80 && Math.abs(l.end_ms - Math.round(m.end * 1000)) < 80);
-            if (idx < 0) idx = m.subtitleIndex;
+            if (idx < 0) idx = subtitleEventToLineIndex(m.subtitleIndex, doc, group.basePreview?.subtitle_events ?? []);
             if (idx >= 0 && idx < doc.lines.length) selectedLines.add(idx);
           }
           const nextLines = doc.lines.map((l: any, i: number) => {
@@ -1865,7 +1868,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             };
           });
           await saveTrackLyrics(trackId, { ...doc, lines: nextLines } as any);
-          setPendingTimelineNotice("Группа субтитров перемещена. Можно применить или откатить назад в окне lyrics.");
+          setPendingTimelineNotice("Субтитры перемещены и сохранены. Можно откатить в окне Lyrics.");
         } catch (err) {
           setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг субтитров");
         }
@@ -1963,15 +1966,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
       try {
         const bundleL = await getTrackLyrics(trackId);
         const doc = bundleL.lyrics;
-        pendingLyricsRollbackRef.current = doc;
-        const line = doc.lines[idx] ?? doc.lines.find((l) => Math.abs(l.start_ms - Math.round(drag.origStart * 1000)) < 800);
+        if (!pendingLyricsRollbackRef.current) pendingLyricsRollbackRef.current = doc;
+        const lineIndex = subtitleEventToLineIndex(idx, doc, previewRef.current?.subtitle_events ?? []);
+        const line = lineIndex >= 0 ? doc.lines[lineIndex] : null;
         if (line) {
           const deltaMs = drag.mode === "resize-r"
             ? Math.round((ev.end - drag.origEnd) * 1000)
             : Math.round((ev.start - drag.origStart) * 1000);
-          const nextLines = doc.lines.map((l) => {
-            if (l.index !== line.index) {
-              if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l") && deltaMs !== 0 && l.index > line.index) {
+          const nextLines = doc.lines.map((l: any, i: number) => {
+            if (i !== lineIndex) {
+              if (rippleDrag && (drag.mode === "move" || drag.mode === "resize-r" || drag.mode === "resize-l") && deltaMs !== 0 && i > lineIndex) {
                 return {
                   ...l,
                   start_ms: Math.max(0, l.start_ms + deltaMs),
@@ -1985,7 +1989,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             const end_ms = Math.round(ev.end * 1000);
             const words = (l.words?.length ?? 0) <= 1
               ? (l.text ? [{ index: 0, start_ms, end_ms, text: l.text, confidence: l.confidence ?? 1 }] : [])
-              : (l.words ?? []).map((w) => {
+              : (l.words ?? []).map((w: any) => {
                   const origSpan = Math.max(1, drag.origEnd - drag.origStart);
                   const relS = (w.start_ms / 1000 - drag.origStart) / origSpan;
                   const relE = (w.end_ms / 1000 - drag.origStart) / origSpan;
@@ -1996,8 +2000,9 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
             return { ...l, start_ms, end_ms, words };
           });
           await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-          setPendingTimelineNotice("Субтитр перемещён в таймлайне. Можно применить или откатить назад в окне lyrics.");
-          setDropNotice("Тайминг субтитра изменён. В окне Lyrics доступны Применить/Откатить.");
+          setPendingTimelineNotice("Тайминг субтитра сохранён. Можно откатить в окне Lyrics.");
+          setDropNotice("Тайминг субтитра сохранён.");
+          refresh();
           onChanged?.();
         }
       } catch (err) {
@@ -2265,7 +2270,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try {
         const bundleL = await getTrackLyrics(trackId);
         const doc = bundleL.lyrics;
-        const lineIndex = selectedItem.subtitleIndex ?? doc.lines.findIndex((l) => Math.abs(l.start_ms - Math.round(ev.start * 1000)) < 800);
+        const lineIndex = subtitleEventToLineIndex(selectedItem.subtitleIndex ?? -1, doc);
         const line = doc.lines[lineIndex];
         if (!line) return;
         const midMs = Math.round(ph * 1000);
@@ -2475,7 +2480,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       try {
         const bundleL = await getTrackLyrics(trackId);
         const doc = bundleL.lyrics;
-        const lineIdx = selectedItem.subtitleIndex ?? -1;
+        const lineIdx = subtitleEventToLineIndex(selectedItem.subtitleIndex ?? -1, doc);
         const line = doc.lines[lineIdx];
         if (!line) return;
         const dur = Math.max(200, line.end_ms - line.start_ms);
@@ -2557,8 +2562,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           const targetStart = Math.round(ev.start * 1000);
           const targetEnd = Math.round(ev.end * 1000);
           const dur = Math.max(0, targetEnd - targetStart);
-          let removeIdx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - targetStart) < 300 && Math.abs(l.end_ms - targetEnd) < 300);
-          if (removeIdx < 0) removeIdx = idx;
+          let removeIdx = subtitleEventToLineIndex(idx, doc);
+          if (removeIdx < 0) removeIdx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - targetStart) < 300 && Math.abs(l.end_ms - targetEnd) < 300);
           const nextLines = doc.lines
             .filter((_: any, i: number) => i !== removeIdx)
             .map((l: any, i: number) => {
@@ -3054,6 +3059,64 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
   const activeSubtitleItemId = activeSubtitleIndex >= 0 ? `s-${activeSubtitleIndex}` : null;
   const subtitleSelected = !!activeSubtitleItemId && selectedItemId === activeSubtitleItemId;
+
+  const subtitleEventToLineIndex = (evIdx: number, doc: any, evs?: Array<{start:number;end:number;text:string}>) => {
+    const lines = Array.isArray(doc?.lines) ? doc.lines : [];
+    const source = evs ?? (previewRef.current?.subtitle_events ?? []);
+    const ev = source[evIdx];
+    if (!ev || lines.length === 0) return -1;
+    const byExact = lines.findIndex((l: any) => Math.abs(Number(l.start_ms ?? 0) - Math.round(ev.start * 1000)) < 80 && Math.abs(Number(l.end_ms ?? 0) - Math.round(ev.end * 1000)) < 80 && String(l.text ?? "").trim() === String(ev.text ?? "").trim());
+    if (byExact >= 0) return byExact;
+    const byTime = lines.findIndex((l: any) => Math.abs(Number(l.start_ms ?? 0) - Math.round(ev.start * 1000)) < 800 && Math.abs(Number(l.end_ms ?? 0) - Math.round(ev.end * 1000)) < 1200);
+    if (byTime >= 0) return byTime;
+    const hasHook = source.length === lines.length + 1 && !!bundleRef.current?.edl?.subtitles?.hook;
+    if (hasHook) {
+      const li = evIdx - 1;
+      return li >= 0 && li < lines.length ? li : -1;
+    }
+    return evIdx >= 0 && evIdx < lines.length ? evIdx : -1;
+  };
+
+  const persistSubtitleTimingNow = async (subtitleIndex: number) => {
+    if (!trackId) return;
+    const ev = (previewRef.current?.subtitle_events ?? [])[subtitleIndex];
+    if (!ev) return;
+    const bundleL = await getTrackLyrics(trackId);
+    const doc = bundleL.lyrics;
+    if (!pendingLyricsRollbackRef.current) pendingLyricsRollbackRef.current = doc;
+    const lineIndex = subtitleEventToLineIndex(subtitleIndex, doc, previewRef.current?.subtitle_events ?? []);
+    if (lineIndex < 0) return;
+    const line = doc.lines[lineIndex];
+    const start_ms = Math.max(0, Math.round(ev.start * 1000));
+    const end_ms = Math.max(start_ms + 100, Math.round(ev.end * 1000));
+    const nextLines = doc.lines.map((l: any, i: number) => {
+      if (i !== lineIndex) return l;
+      const words = (l.words?.length === 1)
+        ? [{ ...l.words[0], start_ms, end_ms }]
+        : (l.words ?? []).map((w: any) => {
+            const origSpan = Math.max(1, (line.end_ms - line.start_ms));
+            const relS = (w.start_ms - line.start_ms) / origSpan;
+            const relE = (w.end_ms - line.start_ms) / origSpan;
+            const ns = start_ms + relS * (end_ms - start_ms);
+            const ne = start_ms + relE * (end_ms - start_ms);
+            return { ...w, start_ms: Math.max(0, Math.round(ns)), end_ms: Math.max(Math.round(ns) + 20, Math.round(ne)) };
+          });
+      return { ...l, start_ms, end_ms, words };
+    });
+    await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
+    refresh();
+    onChanged?.();
+  };
+
+  const scheduleSubtitleTimingPersist = (subtitleIndex: number) => {
+    if (subtitleTimingSaveRef.current) window.clearTimeout(subtitleTimingSaveRef.current);
+    subtitleTimingSaveRef.current = window.setTimeout(() => {
+      subtitleTimingSaveRef.current = null;
+      void persistSubtitleTimingNow(subtitleIndex).catch((err) => {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг субтитра");
+      });
+    }, 250);
+  };
   const [subTransform, setSubTransform] = useState({ x: 0, y: 0, scale: 1, rotate: 0 });
   const fxDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; overlayIndex:number } | null>(null);
   const videoDragRef = useRef<{ startX:number; startY:number; baseX:number; baseY:number; trackIndex:number; segIndex:number } | null>(null);
@@ -3529,7 +3592,9 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                         onChange={(e) => {
                           const v = clamp(Number(e.target.value || 0), 0, Math.max(0, selectedItem.end - 0.1));
                           if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
-                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, start:v}; return {...prev, subtitle_events:evs}; });
+                            const idx = selectedItem.subtitleIndex;
+                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[idx]; if(!it) return prev; evs[idx] = {...it, start:v}; return {...prev, subtitle_events:evs}; });
+                            scheduleSubtitleTimingPersist(idx);
                           }
                           if (selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
                             setBundle((prev) => {
@@ -3549,7 +3614,9 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                         onChange={(e) => {
                           const v = clamp(Number(e.target.value || 0), selectedItem.start + 0.1, duration);
                           if (selectedItem.kind === "subtitle" && selectedItem.subtitleIndex != null) {
-                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[selectedItem.subtitleIndex!]; if(!it) return prev; evs[selectedItem.subtitleIndex!] = {...it, end:v}; return {...prev, subtitle_events:evs}; });
+                            const idx = selectedItem.subtitleIndex;
+                            setPreview((prev) => { if (!prev) return prev; const evs=[...(prev.subtitle_events??[])]; const it=evs[idx]; if(!it) return prev; evs[idx] = {...it, end:v}; return {...prev, subtitle_events:evs}; });
+                            scheduleSubtitleTimingPersist(idx);
                           }
                           if (selectedItem.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
                             setBundle((prev) => {
@@ -3568,25 +3635,6 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                         {tracks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
                     </label>
-                    {selectedItem.kind === "subtitle" && (
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
-                        if (!trackId || selectedItem.subtitleIndex == null) return;
-                        const ev = (preview?.subtitle_events ?? [])[selectedItem.subtitleIndex];
-                        if (!ev) return;
-                        try {
-                          const bundleL = await getTrackLyrics(trackId);
-                          const doc = bundleL.lyrics;
-                          const line = doc.lines[selectedItem.subtitleIndex] ?? null;
-                          if (!line) { setDropNotice("Не найдена строка лирики для сохранения."); return; }
-                          const start_ms = Math.round(ev.start * 1000);
-                          const end_ms = Math.round(ev.end * 1000);
-                          const nextLines = doc.lines.map((l) => l.index === line.index ? { ...l, start_ms, end_ms, words: (l.words?.length === 1 ? [{...l.words[0], start_ms, end_ms}] : l.words) } : l);
-                          await saveTrackLyrics(trackId, { ...doc, lines: nextLines });
-                          setDropNotice("Тайминг субтитра сохранён.");
-                          onChanged?.();
-                        } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг"); }
-                      }}>Сохранить тайминг</button>
-                    )}
                     {selectedItem.kind === "subtitle" && (
                       <>
                         <label className="editor-prop-row"><span>Sub X</span>
@@ -4184,7 +4232,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                 </dl>
               </div>
             )}
-            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={() => { refresh(); onChanged?.(); }} pendingTimelineNotice={pendingTimelineNotice} onApplyPendingTimeline={() => { pendingLyricsRollbackRef.current = null; setPendingTimelineNotice(null); }} onRollbackPendingTimeline={() => { void (async () => { if (!trackId || !pendingLyricsRollbackRef.current) { setPendingTimelineNotice(null); return; } try { await saveTrackLyrics(trackId, pendingLyricsRollbackRef.current); pendingLyricsRollbackRef.current = null; setPendingTimelineNotice(null); refresh(); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось откатить таймкоды"); } })(); }} />}
+            {tab === "Lyrics" && <LrcStudio projectId={projectId} manifest={manifest} onManifest={onManifest} onChanged={() => { refresh(); onChanged?.(); }} pendingTimelineNotice={pendingTimelineNotice} onRollbackPendingTimeline={() => { void (async () => { if (!trackId || !pendingLyricsRollbackRef.current) { setPendingTimelineNotice(null); return; } try { await saveTrackLyrics(trackId, pendingLyricsRollbackRef.current); pendingLyricsRollbackRef.current = null; setPendingTimelineNotice(null); refresh(); onChanged?.(); } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось откатить таймкоды"); } })(); }} />}
             {tab === "Style" && <StylePanel dataSource={ds} selectedPresetId={selectedPreset?.id ?? null} onSelectPreset={setSelectedPreset} refreshKey={refreshKey} onChanged={onChanged} />}
             {tab === "Footage" && <StoryboardPanel trackId={trackId} manifest={manifest} dataSource={ds} footage={footage} bundle={bundle} loading={edlLoading || resolvingTrack} error={edlError} onRefresh={refresh} onManifest={onManifest} onChanged={onChanged} />}
             {tab === "Render" && <RenderPanel queue={renderQueue} onOpenQa={() => setTab("QA")} />}
@@ -4209,8 +4257,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
             {selectedIds.length > 1 && (
               <span className="editor-selection-bar">
                 <span className="editor-selection-count">Выбрано: {selectedIds.length}</span>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItems()}>Дублировать</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItems()}>Удалить</button>
+                <button type="button" className="editor-history-btn" onClick={() => void duplicateSelectedItems()} title="Дублировать выбранные" aria-label="Дублировать выбранные"><IconCopy /></button>
+                <button type="button" className="editor-history-btn" onClick={() => void deleteSelectedItems()} title="Удалить выбранные" aria-label="Удалить выбранные"><IconTrash /></button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={clearItemSelection}>Снять</button>
               </span>
             )}
@@ -4230,10 +4278,15 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
             <button type="button" className={"btn btn-ghost btn-sm" + (snapEnabled ? " editor-tab-active" : "")} onClick={() => setSnapEnabled((v) => !v)}>Snap {snapEnabled ? "ON" : "OFF"}</button>
             <button type="button" className={"btn btn-ghost btn-sm" + (rippleDrag ? " editor-tab-active" : "")} onClick={() => setRippleDrag((v) => !v)} title="При перемещении сдвигать соседние клипы">Ripple {rippleDrag ? "ON" : "OFF"}</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedItem()} disabled={!selectedItem} title="Разрезать по playhead (S)">Разрезать</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItems()} disabled={!selectedItem && selectedIds.length === 0} title="Дублировать (Ctrl+D)">Дублировать</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItems()} disabled={!selectedItem && selectedIds.length === 0}>Удалить</button>
+            <button type="button" className="editor-history-btn" onClick={() => void splitSelectedItem()} disabled={!selectedItem} title="Разрезать по playhead (S)" aria-label="Разрезать">
+              <IconScissors />
+            </button>
+            <button type="button" className="editor-history-btn" onClick={() => void duplicateSelectedItems()} disabled={!selectedItem && selectedIds.length === 0} title="Дублировать (Ctrl+D)" aria-label="Дублировать">
+              <IconCopy />
+            </button>
+            <button type="button" className="editor-history-btn" onClick={() => void deleteSelectedItems()} disabled={!selectedItem && selectedIds.length === 0} title="Удалить (Delete)" aria-label="Удалить">
+              <IconTrash />
+            </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Дорожка</button>
           </div>
         </div>

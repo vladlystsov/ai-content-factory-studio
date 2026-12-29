@@ -10,10 +10,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.contracts import LyricsDocument, LyricsFlags, ProjectManifest
+from app.contracts import EditDecisionList, LyricsDocument, LyricsFlags, ProjectManifest
 from app.contracts.lyrics import LyricsLine, LyricsWord
-from app.contracts.project import LyricsRef
+from app.contracts.project import EdlRef, LyricsRef
 from app.db.models import Project, Track, User, Workspace
+from app.footage.planner import lyrics_subtitle_events
 from app.lyrics.errors import LyricsNotFound, LyricsValidationError
 from app.lyrics.formats import (
     format_ass,
@@ -36,6 +37,10 @@ def lyrics_json_rel_path(track_id: str) -> str:
 
 def lyrics_lrc_rel_path(track_id: str) -> str:
     return f"lyrics/{track_id}/lyrics.lrc"
+
+
+def edl_rel_path(track_id: str) -> str:
+    return f"tracks/{track_id}/edl.json"
 
 
 @dataclass
@@ -131,6 +136,54 @@ class LyricsService:
         self._atomic_write(self._lrc_path(project_dir, track.id), lrc_text)
         return lrc_text
 
+    def _sync_edl_subtitles(
+        self,
+        project_dir: Path,
+        track: Track,
+        document: LyricsDocument,
+    ) -> EdlRef | None:
+        """Mirror timed lyrics into the persisted EDL subtitle events.
+
+        Tracks without an EDL are left untouched. Existing hook text, subtitle
+        style and transforms are preserved; only the timed lyric events are
+        replaced so timeline previews reflect saved lyrics immediately.
+        """
+        edl_path = project_dir / edl_rel_path(track.id)
+        if not edl_path.is_file():
+            return None
+        try:
+            edl = EditDecisionList.model_validate_json(edl_path.read_text(encoding="utf-8"))
+        except (OSError, ValidationError):
+            return None
+        if edl.track_id != track.id:
+            return None
+        events = lyrics_subtitle_events(
+            document,
+            duration_sec=edl.duration_sec,
+            fragment_start_sec=edl.fragment.start,
+        )
+        if events == edl.subtitles.events:
+            return None
+        subtitles = edl.subtitles.model_copy(update={"events": events})
+        updated = edl.model_copy(update={"subtitles": subtitles})
+        # Re-validate the full EDL so duration/overlap constraints are enforced.
+        updated = EditDecisionList.model_validate(updated.model_dump(by_alias=True))
+
+        track_dir = edl_path.parent
+        backups: list[int] = []
+        for path in track_dir.glob("edl.v*.json"):
+            suffix = path.stem.removeprefix("edl.v")
+            if suffix.isdigit():
+                backups.append(int(suffix))
+        previous_version = (max(backups) if backups else 0) + 1
+        shutil.copy2(edl_path, track_dir / f"edl.v{previous_version}.json")
+        new_version = previous_version + 1
+        self._atomic_write(
+            edl_path,
+            updated.model_dump_json(indent=2, by_alias=True) + "\n",
+        )
+        return EdlRef(id=updated.edl_id, path=edl_rel_path(track.id), version=new_version)
+
     # ------------------------------------------------------------------ query
     def get(
         self,
@@ -182,12 +235,14 @@ class LyricsService:
             normalized,
             existing=existing,
         )
+        edl_ref = self._sync_edl_subtitles(project_dir, track, normalized)
         manifest, outcome = self._update_manifest(
             user=user,
             workspace=workspace,
             project=project,
             track=track,
             document=normalized,
+            edl=edl_ref,
             sync=sync,
         )
         return LyricsBundle(
@@ -237,6 +292,7 @@ class LyricsService:
         track: Track,
         document: LyricsDocument,
         sync: bool,
+        edl: EdlRef | None = None,
     ) -> tuple[ProjectManifest, SyncOutcome | None]:
         ref = LyricsRef(
             document_id=document.document_id,
@@ -255,6 +311,8 @@ class LyricsService:
 
         def _mutate(current: ProjectManifest) -> bool:
             current.lyrics = ref
+            if edl is not None:
+                current.edl = edl
             return True
 
         outcome, manifest = self.projects.mutate_manifest(
@@ -388,12 +446,14 @@ class LyricsService:
         )
         normalized = normalize_document(document, track_id=track.id, existing=None, bump_version=False)
         lrc_text = self._write_document(project_dir, track, normalized, existing=None)
+        edl_ref = self._sync_edl_subtitles(project_dir, track, normalized)
         manifest, outcome = self._update_manifest(
             user=user,
             workspace=workspace,
             project=project,
             track=track,
             document=normalized,
+            edl=edl_ref,
             sync=sync,
         )
         return LyricsBundle(
@@ -521,12 +581,14 @@ class LyricsService:
             bump_version=True,
         )
         lrc_text = self._write_document(project_dir, track, normalized, existing=existing)
+        edl_ref = self._sync_edl_subtitles(project_dir, track, normalized)
         manifest, outcome = self._update_manifest(
             user=user,
             workspace=workspace,
             project=project,
             track=track,
             document=normalized,
+            edl=edl_ref,
             sync=sync,
         )
         return LyricsBundle(

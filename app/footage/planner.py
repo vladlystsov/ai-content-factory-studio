@@ -212,26 +212,51 @@ def _build_segments(
     return segments
 
 
+def lyrics_subtitle_events(
+    lyrics: LyricsDocument,
+    *,
+    duration_sec: float,
+    fragment_start_sec: float = 0.0,
+) -> list[SubtitleEvent]:
+    """Convert timed lyrics lines into EDL subtitle events.
+
+    Timings are relative to the EDL fragment: a project fragment starting at
+    ``fragment_start_sec`` shifts lyrics timestamps by that amount. Lines outside
+    the fragment are dropped, and tiny overlaps are resolved the same way the
+    planner does so the EDL contract always stays valid.
+    """
+    events: list[SubtitleEvent] = []
+    fragment_start = max(0.0, float(fragment_start_sec or 0.0))
+    previous_end = 0.0
+    for line in lyrics.lines:
+        start = max(0.0, line.start_ms / 1000.0 - fragment_start)
+        end = min(duration_sec, line.end_ms / 1000.0 - fragment_start)
+        if start >= duration_sec or end <= start:
+            continue
+        if start < previous_end - SUBTITLE_MAX_OVERLAP_SEC:
+            start = previous_end
+        # Round before validating; the planner historically stores 3-decimal seconds.
+        start_r = round(start, 3)
+        end_r = round(end, 3)
+        if start_r < previous_end:
+            start_r = previous_end
+        if end_r - start_r < 0.05:
+            continue
+        events.append(SubtitleEvent(start=start_r, end=end_r, text=line.text))
+        previous_end = end_r
+    return events
+
+
 def _subtitle_events(
     options: PlanOptions, duration_sec: float
 ) -> tuple[Hook | None, list[SubtitleEvent]]:
     events: list[SubtitleEvent] = []
-    fragment_start = max(0.0, float(getattr(options, "fragment_start_sec", 0.0) or 0.0))
     if options.lyrics is not None:
-        previous_end = 0.0
-        for line in options.lyrics.lines:
-            start = max(0.0, line.start_ms / 1000.0 - fragment_start)
-            end = min(duration_sec, line.end_ms / 1000.0 - fragment_start)
-            if start >= duration_sec or end <= start:
-                continue
-            if start < previous_end - SUBTITLE_MAX_OVERLAP_SEC:
-                start = previous_end
-            if end - start < 0.05:
-                continue
-            start = round(start, 3)
-            end = round(end, 3)
-            events.append(SubtitleEvent(start=start, end=end, text=line.text))
-            previous_end = end
+        events = lyrics_subtitle_events(
+            options.lyrics,
+            duration_sec=duration_sec,
+            fragment_start_sec=float(getattr(options, "fragment_start_sec", 0.0) or 0.0),
+        )
 
     hook_text = (options.hook_text or "").strip()
     if not hook_text and options.lyrics is not None and options.lyrics.lines:
