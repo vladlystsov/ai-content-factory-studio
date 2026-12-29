@@ -344,6 +344,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; startY: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r"; moved: boolean } | null>(null);
   const volDragRef = useRef<{ itemId: string; startY: number; origDb: number } | null>(null);
+  const fadeDragRef = useRef<{ itemId: string; kind: 'in'|'out'; startX: number; orig: number; dur: number } | null>(null);
   const dragTrackRef = useRef<string | null>(null);
 
   // Undo/Redo history for EDL edits (video/audio timeline operations)
@@ -366,7 +367,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     const prev = bundleRef.current;
     const next = typeof value === "function" ? value(prev) : value;
     if (next === prev) return;
-    const transient = dragItemRef.current != null || volDragRef.current != null;
+    const transient = dragItemRef.current != null || volDragRef.current != null || fadeDragRef.current != null;
     if (opts?.history !== false && !transient && prev && next) pushUndoSnapshot(prev);
     bundleRef.current = next;
     setBundleState(next);
@@ -1749,6 +1750,64 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     const drag = volDragRef.current;
     if (!drag) return;
     volDragRef.current = null;
+    const snapshot = volSnapshotRef.current;
+    volSnapshotRef.current = null;
+    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (snapshot && bundleRef.current !== snapshot) pushUndoSnapshot(snapshot);
+    if (trackId && bundleRef.current?.edl) {
+      try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); onChanged?.(); } catch { /* keep local */ }
+    }
+  };
+
+  const setAudioFadeLocal = (item: TimelineItem, kind: 'in'|'out', value: number) => {
+    const v = clamp(value, 0, 30);
+    setBundle((prev) => {
+      if (!prev) return prev;
+      if (item.id === 'a-primary') {
+        const key = kind === 'in' ? 'fade_in' : 'fade_out';
+        const next = { ...prev, edl: { ...prev.edl, audio: { ...prev.edl.audio, [key]: v } as any } as any };
+        bundleRef.current = next as any; return next as any;
+      }
+      if (item.id.startsWith('a-extra-')) {
+        const idx = Number(item.id.replace('a-extra-',''));
+        const tracks = [ ...((((prev.edl as any).audio_tracks ?? []) as any[])) ];
+        if (!tracks[idx]) return prev;
+        const key = kind === 'in' ? 'fade_in' : 'fade_out';
+        tracks[idx] = { ...tracks[idx], [key]: v };
+        const next = { ...prev, edl: { ...(prev.edl as any), audio_tracks: tracks } as any };
+        bundleRef.current = next as any; return next as any;
+      }
+      return prev;
+    });
+  };
+
+  const onFadePointerDown = (e: React.PointerEvent, item: TimelineItem, kind: 'in'|'out') => {
+    e.stopPropagation(); e.preventDefault();
+    setSelectedItemId(item.id);
+    volSnapshotRef.current = bundleRef.current;
+    const fadeIn = item.id === 'a-primary'
+      ? Number((bundle?.edl?.audio as any)?.fade_in ?? 0)
+      : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(item.id.replace('a-extra-',''),10)]?.fade_in ?? (item.payload as any)?.fadeIn ?? 0);
+    const fadeOut = item.id === 'a-primary'
+      ? Number((bundle?.edl?.audio as any)?.fade_out ?? 0)
+      : Number((bundle?.edl?.audio_tracks ?? [])[parseInt(item.id.replace('a-extra-',''),10)]?.fade_out ?? (item.payload as any)?.fadeOut ?? 0);
+    fadeDragRef.current = { itemId: item.id, kind, startX: e.clientX, orig: kind === 'in' ? fadeIn : fadeOut, dur: Math.max(0.1, item.end - item.start) };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onFadePointerMove = (e: React.PointerEvent) => {
+    const drag = fadeDragRef.current;
+    if (!drag) return;
+    const item = items.find((it) => it.id === drag.itemId);
+    if (!item) return;
+    const pxPerSec = (e.currentTarget as HTMLElement).parentElement ? ((e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect().width / Math.max(0.1, drag.dur)) : 40;
+    const dxSec = (e.clientX - drag.startX) / Math.max(10, pxPerSec);
+    const next = drag.kind === 'in' ? (drag.orig + dxSec) : (drag.orig - dxSec);
+    setAudioFadeLocal(item, drag.kind, next);
+  };
+  const onFadePointerUp = async (e: React.PointerEvent) => {
+    const drag = fadeDragRef.current;
+    if (!drag) return;
+    fadeDragRef.current = null;
     const snapshot = volSnapshotRef.current;
     volSnapshotRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
@@ -3317,10 +3376,24 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                                 <div
                                   className="editor-audio-volume-handle"
                                   style={{ bottom: `${2 + (28 - volY) - 5}px` }}
-                                  title={`Громкость: ${fmtDb(gainToDb(vol))} (потяните вверх/вниз)`}
+                                  title={`Gain ${fmtDb(gainToDb(vol))}`}
                                   onPointerDown={(e) => onVolumePointerDown(e, it)}
                                   onPointerMove={onVolumePointerMove}
                                   onPointerUp={(e) => void onVolumePointerUp(e)}
+                                />
+                                <div
+                                  style={{ position:'absolute', top:2, bottom:2, left: `${Math.max(0, Math.min(100, (fadeIn / Math.max(0.1, it.end - it.start)) * 100))}%`, width: 6, background: 'rgba(120,220,255,.45)', cursor:'ew-resize', zIndex: 3, borderRadius:2 }}
+                                  title={`Fade in: ${fadeIn.toFixed(2)}s`}
+                                  onPointerDown={(e) => { e.stopPropagation(); onFadePointerDown(e, it, 'in'); }}
+                                  onPointerMove={onFadePointerMove}
+                                  onPointerUp={(e) => void onFadePointerUp(e)}
+                                />
+                                <div
+                                  style={{ position:'absolute', top:2, bottom:2, right: `${Math.max(0, Math.min(100, (fadeOut / Math.max(0.1, it.end - it.start)) * 100))}%`, width: 6, background: 'rgba(120,220,255,.45)', cursor:'ew-resize', zIndex: 3, borderRadius:2 }}
+                                  title={`Fade out: ${fadeOut.toFixed(2)}s`}
+                                  onPointerDown={(e) => { e.stopPropagation(); onFadePointerDown(e, it, 'out'); }}
+                                  onPointerMove={onFadePointerMove}
+                                  onPointerUp={(e) => void onFadePointerUp(e)}
                                 />
                               </>
                             );
