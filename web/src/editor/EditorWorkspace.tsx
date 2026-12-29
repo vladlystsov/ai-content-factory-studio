@@ -13,6 +13,7 @@ import { errorText, type StylePreset, type SubtitleStyle } from "./editorApi";
 import { getEditorDataSource, type EditorDataSource } from "./adapter/editorDataSource";
 import { LrcStudio } from "./LrcStudio";
 import { Waveform } from "./Waveform";
+import { sampleKeyframes, sortKeyframes, type VideoKeyframe } from "./keyframes";
 import "./editor.css";
 
 export type EditorWorkspaceProps = {
@@ -103,6 +104,28 @@ const IconVolumeOff = () => <Icon size={13}><path d="M11 5 6 9H2v6h4l5 4Z" /><pa
 const IconTrash = () => <Icon size={13}><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="m19 6-1 14H6L5 6" /></Icon>;
 
 function clamp(v: number, min: number, max: number): number { return Math.min(max, Math.max(min, v)); }
+
+function sampleSegmentTransform(seg: any, localTime: number) {
+  const base = {
+    x: Number(seg?.pos_x ?? 0),
+    y: Number(seg?.pos_y ?? 0),
+    scale: Number(seg?.scale ?? 1),
+    rotation: Number(seg?.rotation ?? 0),
+    opacity: Number(seg?.opacity ?? 1),
+  };
+  const sampled = sampleKeyframes(base, seg?.keyframes as VideoKeyframe[] | undefined, localTime);
+  return {
+    x: sampled.x,
+    y: sampled.y,
+    scale: sampled.scale,
+    rotation: sampled.rotation,
+    opacity: sampled.opacity,
+    cropTop: Number(seg?.crop_top ?? 0),
+    cropBottom: Number(seg?.crop_bottom ?? 0),
+    cropLeft: Number(seg?.crop_left ?? 0),
+    cropRight: Number(seg?.crop_right ?? 0),
+  };
+}
 
 function gainToDb(gain: number): number {
   const g = Math.max(0.0001, gain);
@@ -575,7 +598,7 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
 
   const activeOverlays = useMemo(() => {
     if (previewMode === "render" && renderedVideoUrl) return [];
-    const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number }> = [];
+    const out: Array<{ id: string; src: string; inSec: number; start: number; end: number; opacity: number; transform: string }> = [];
     for (let ti = 0; ti < videoTracks.length; ti++) {
       if (ti === baseTrackIndex) continue;
       const trackUiId = `vtrack-${ti}`;
@@ -586,7 +609,16 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
         if (playhead < seg.timeline_start || playhead >= seg.timeline_end) continue;
         const src = preview?.proxy_urls?.[seg.asset_id] || footage.find((f) => f.asset_id === seg.asset_id)?.stream_url || "";
         if (!src) continue;
-        out.push({ id: `ov-${ti}-${si}-${seg.asset_id}`, src, inSec: seg.in ?? 0, start: seg.timeline_start, end: seg.timeline_end, opacity: typeof seg.opacity === 'number' ? seg.opacity : 1 });
+        const tf = sampleSegmentTransform(seg, Math.max(0, playhead - Number(seg.timeline_start ?? 0)));
+        out.push({
+          id: `ov-${ti}-${si}-${seg.asset_id}`,
+          src,
+          inSec: seg.in ?? 0,
+          start: seg.timeline_start,
+          end: seg.timeline_end,
+          opacity: tf.opacity,
+          transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.scale}) rotate(${tf.rotation}deg)`,
+        });
       }
     }
     return out;
@@ -659,14 +691,17 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     // Prefer selected segment
     if (selectedItem?.kind === "video" && selectedItem.videoTrackIndex != null && selectedItem.videoSegmentIndex != null) {
       const seg: any = tracks[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex];
-      if (seg) return { x: Number(seg.pos_x ?? 0), y: Number(seg.pos_y ?? 0), scale: Number(seg.scale ?? 1), rotation: Number(seg.rotation ?? 0), opacity: Number(seg.opacity ?? 1), cropTop: Number(seg.crop_top ?? 0), cropBottom: Number(seg.crop_bottom ?? 0), cropLeft: Number(seg.crop_left ?? 0), cropRight: Number(seg.crop_right ?? 0) };
+      if (seg) {
+        const local = clamp(playhead - Number(seg.timeline_start ?? 0), 0, Math.max(0, Number(seg.timeline_end ?? 0) - Number(seg.timeline_start ?? 0)));
+        return sampleSegmentTransform(seg, local);
+      }
     }
     // Fallback: segment at playhead on first track
     for (let ti = 0; ti < tracks.length; ti++) {
       const segs: any[] = (tracks[ti] as any)?.segments ?? [];
       for (const seg of segs) {
         const s = Number(seg.timeline_start ?? 0), e = Number(seg.timeline_end ?? 0);
-        if (playhead >= s && playhead < e) return { x: Number(seg.pos_x ?? 0), y: Number(seg.pos_y ?? 0), scale: Number(seg.scale ?? 1), rotation: Number(seg.rotation ?? 0), opacity: Number(seg.opacity ?? 1), cropTop: Number(seg.crop_top ?? 0), cropBottom: Number(seg.crop_bottom ?? 0), cropLeft: Number(seg.crop_left ?? 0), cropRight: Number(seg.crop_right ?? 0) };
+        if (playhead >= s && playhead < e) return sampleSegmentTransform(seg, playhead - s);
       }
     }
     return { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, cropTop: 0, cropBottom: 0, cropLeft: 0, cropRight: 0 };
@@ -2409,6 +2444,68 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     window.addEventListener("pointerup", onUp);
   };
 
+  const getSelectedVideoKeyframeContext = () => {
+    if (!selectedItem || selectedItem.kind !== "video" || String(selectedItem.id).startsWith("fx-")) return null;
+    if (selectedItem.videoTrackIndex == null || selectedItem.videoSegmentIndex == null) return null;
+    const seg: any = bundleRef.current?.edl?.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex];
+    if (!seg) return null;
+    const segDuration = Math.max(0.1, Number(seg.timeline_end ?? 0) - Number(seg.timeline_start ?? 0));
+    const local = clamp(playheadRef.current - Number(seg.timeline_start ?? 0), 0, segDuration);
+    return { ti: selectedItem.videoTrackIndex, si: selectedItem.videoSegmentIndex, seg, segDuration, local };
+  };
+
+  const replaceSegmentKeyframes = (ti: number, si: number, keyframes: VideoKeyframe[]) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const vt = prev.edl.video_tracks?.[ti];
+      const seg: any = vt?.segments?.[si];
+      if (!vt || !seg) return prev;
+      const segs = [...vt.segments];
+      segs[si] = { ...seg, keyframes: sortKeyframes(keyframes) } as any;
+      const vts = [...prev.edl.video_tracks];
+      vts[ti] = { ...vt, segments: segs };
+      const next = { ...prev, edl: { ...prev.edl, video_tracks: vts } };
+      bundleRef.current = next;
+      return next;
+    });
+  };
+
+  const addKeyframeAtPlayhead = () => {
+    const ctx = getSelectedVideoKeyframeContext();
+    if (!ctx) return;
+    const sampled = sampleSegmentTransform(ctx.seg, ctx.local);
+    const existing = (ctx.seg.keyframes ?? []) as VideoKeyframe[];
+    const keyframe: VideoKeyframe = {
+      time: Number(ctx.local.toFixed(3)),
+      opacity: Number(sampled.opacity.toFixed(3)),
+      scale: Number(sampled.scale.toFixed(3)),
+      pos_x: Number(sampled.x.toFixed(1)),
+      pos_y: Number(sampled.y.toFixed(1)),
+      rotation: Number(sampled.rotation.toFixed(1)),
+    };
+    const withoutNear = existing.filter((k) => Math.abs(Number(k.time) - keyframe.time) > 0.03);
+    replaceSegmentKeyframes(ctx.ti, ctx.si, [...withoutNear, keyframe]);
+    setDropNotice(`Ключ добавлен: ${keyframe.time.toFixed(2)} с. Нажмите «Сохранить сегмент».`);
+  };
+
+  const updateSegmentKeyframe = (kfIndex: number, patch: Partial<VideoKeyframe>) => {
+    const ctx = getSelectedVideoKeyframeContext();
+    if (!ctx) return;
+    const list = [...((ctx.seg.keyframes ?? []) as VideoKeyframe[])];
+    if (!list[kfIndex]) return;
+    list[kfIndex] = { ...list[kfIndex], ...patch };
+    list[kfIndex].time = clamp(Number(list[kfIndex].time ?? 0), 0, ctx.segDuration);
+    replaceSegmentKeyframes(ctx.ti, ctx.si, list);
+  };
+
+  const removeSegmentKeyframe = (kfIndex: number) => {
+    const ctx = getSelectedVideoKeyframeContext();
+    if (!ctx) return;
+    const list = [...((ctx.seg.keyframes ?? []) as VideoKeyframe[])];
+    list.splice(kfIndex, 1);
+    replaceSegmentKeyframes(ctx.ti, ctx.si, list);
+  };
+
   const beginRulerScrub = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const el = event.currentTarget;
@@ -2521,7 +2618,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                   src={ov.src}
                   playsInline
                   muted
-                  style={{ opacity: ov.opacity }}
+                  style={{ opacity: ov.opacity, transform: ov.transform, transformOrigin: "center center" }}
                 />
               ))}
               {activeEffects.length > 0 && (
@@ -2859,6 +2956,43 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                             <input type="number" step="1" min={0} max={45} value={Number((bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex]?.segments?.[selectedItem.videoSegmentIndex] as any)?.crop_right ?? 0)} onChange={(e)=>{ const v=clamp(Number(e.target.value||0),0,45); setBundle((prev)=>{ if(!prev) return prev; const ti=selectedItem.videoTrackIndex!; const si=selectedItem.videoSegmentIndex!; const vt=prev.edl.video_tracks?.[ti]; const seg:any=vt?.segments?.[si]; if(!vt||!seg) return prev; const segs=[...vt.segments]; segs[si]={...seg,crop_right:v}; const vts=[...prev.edl.video_tracks]; vts[ti]={...vt,segments:segs}; const next={...prev,edl:{...prev.edl,video_tracks:vts}}; bundleRef.current=next; return next; }); }} />
                           </div>
                         </label>
+                        {(() => {
+                          const seg: any = bundle?.edl.video_tracks?.[selectedItem.videoTrackIndex!]?.segments?.[selectedItem.videoSegmentIndex!];
+                          if (!seg) return null;
+                          const keyframes = ((seg.keyframes ?? []) as VideoKeyframe[]);
+                          const segDur = Math.max(0.1, Number(seg.timeline_end ?? 0) - Number(seg.timeline_start ?? 0));
+                          return (
+                            <div style={{ borderTop: "1px solid rgba(255,255,255,.12)", marginTop: 8, paddingTop: 8 }}>
+                              <div className="editor-section-title" style={{ marginTop: 0 }}>Keyframes</div>
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                                <button type="button" className="btn btn-ghost btn-sm" onClick={addKeyframeAtPlayhead}>+ Ключ в playhead</button>
+                                <button type="button" className="btn btn-ghost btn-sm" disabled={keyframes.length === 0} onClick={() => { const ctx = getSelectedVideoKeyframeContext(); if (ctx) replaceSegmentKeyframes(ctx.ti, ctx.si, []); }}>Очистить</button>
+                              </div>
+                              {keyframes.length === 0 && (
+                                <p className="editor-placeholder" style={{ margin: "4px 0 8px", fontSize: 11 }}>Нет ключей: используются статические значения. Поставьте playhead и добавьте ключ.</p>
+                              )}
+                              {keyframes.map((kf, kfIndex) => (
+                                <div key={kfIndex} style={{ border: "1px solid rgba(255,255,255,.12)", borderRadius: 6, padding: 6, marginBottom: 6 }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 4 }}>
+                                    <button type="button" className="btn btn-ghost btn-sm" title="Перейти к ключу" onClick={() => seekTo(Number(seg.timeline_start ?? 0) + Number(kf.time ?? 0))}>→</button>
+                                    <input type="number" step="0.05" min={0} max={segDur} value={Number(kf.time ?? 0)} aria-label="Время ключа" style={{ width: 58 }}
+                                      onChange={(e) => updateSegmentKeyframe(kfIndex, { time: clamp(Number(e.target.value || 0), 0, segDur) })} />
+                                    <span style={{ fontSize: 11 }}>с</span>
+                                    <span style={{ flex: 1 }} />
+                                    <button type="button" className="btn btn-ghost btn-sm" title="Удалить ключ" onClick={() => removeSegmentKeyframe(kfIndex)}>×</button>
+                                  </div>
+                                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                                    <label className="editor-prop-row"><span>O</span><input type="number" step="0.05" min={0} max={1} value={Number(kf.opacity ?? seg.opacity ?? 1).toFixed(2)} onChange={(e) => updateSegmentKeyframe(kfIndex, { opacity: clamp(Number(e.target.value || 0), 0, 1) })} /></label>
+                                    <label className="editor-prop-row"><span>S</span><input type="number" step="0.05" min={0.1} max={4} value={Number(kf.scale ?? seg.scale ?? 1).toFixed(2)} onChange={(e) => updateSegmentKeyframe(kfIndex, { scale: clamp(Number(e.target.value || 1), 0.1, 4) })} /></label>
+                                    <label className="editor-prop-row"><span>X</span><input type="number" step="1" value={Number(kf.pos_x ?? seg.pos_x ?? 0)} onChange={(e) => updateSegmentKeyframe(kfIndex, { pos_x: Number(e.target.value || 0) })} /></label>
+                                    <label className="editor-prop-row"><span>Y</span><input type="number" step="1" value={Number(kf.pos_y ?? seg.pos_y ?? 0)} onChange={(e) => updateSegmentKeyframe(kfIndex, { pos_y: Number(e.target.value || 0) })} /></label>
+                                    <label className="editor-prop-row"><span>R</span><input type="number" step="1" min={-180} max={180} value={Number(kf.rotation ?? seg.rotation ?? 0)} onChange={(e) => updateSegmentKeyframe(kfIndex, { rotation: clamp(Number(e.target.value || 0), -180, 180) })} /></label>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
                                                 <button type="button" className="btn btn-ghost btn-sm" onClick={async () => {
                           if (!trackId || !bundleRef.current?.edl) return;
                           try { await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl)); setDropNotice("Изменения сегмента сохранены."); onChanged?.(); refresh(); }
@@ -3436,6 +3570,26 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                         >
                           <span className="editor-clip-handle editor-clip-handle-l" onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
                           <span className="editor-clip-label">{it.label}</span>
+                          {it.kind === "video" && seg && (seg.keyframes?.length ?? 0) > 0 && (
+                            <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 4 }} aria-hidden="true">
+                              {(seg.keyframes ?? []).map((kf, kfIndex) => (
+                                <span
+                                  key={kfIndex}
+                                  title={`Keyframe ${Number(kf.time ?? 0).toFixed(2)} с`}
+                                  style={{
+                                    position: "absolute",
+                                    left: `${clamp(Number(kf.time ?? 0) / Math.max(0.1, it.end - it.start), 0, 1) * 100}%`,
+                                    top: 3,
+                                    width: 7,
+                                    height: 7,
+                                    background: "#fbbf24",
+                                    transform: "translateX(-50%) rotate(45deg)",
+                                    border: "1px solid #111",
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          )}
                           {it.kind === "video" && vti > 0 && <span className="editor-clip-fx" title="Overlay / эффект-дорожка">fx</span>}
                           {it.kind === "video" && seg && <VideoFilmstrip src={src} assetId={seg.asset_id} inSec={seg.in ?? 0} outSec={seg.out ?? Math.max((seg.in ?? 0) + 0.1, (seg.in ?? 0) + (it.end - it.start))} />}
                           {it.kind === "video" && !seg && <span className="editor-clip-filmstrip" aria-hidden="true" />}

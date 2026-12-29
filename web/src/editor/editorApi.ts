@@ -6,6 +6,7 @@ import {
   type ProjectManifest,
   type SyncOutcome,
 } from "../api";
+import type { VideoKeyframe } from "./keyframes";
 
 // ---------------------------------------------------------------------- M4 contracts
 export type FootageAnalysis = {
@@ -76,6 +77,7 @@ export type VideoSegment = {
   crop_bottom?: number;
   crop_left?: number;
   crop_right?: number;
+  keyframes?: VideoKeyframe[];
 };
 
 export type VideoTrack = {
