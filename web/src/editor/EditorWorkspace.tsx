@@ -336,7 +336,12 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     { id: "t-audio", name: "Дорожка 3", muted: false, hidden: false },
   ]);
   const [itemTrackMap, setItemTrackMap] = useState<Record<string, string>>({});
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemIdState] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const setSelectedItemId = useCallback((id: string | null) => {
+    setSelectedItemIdState(id);
+    setSelectedIds(id ? [id] : []);
+  }, []);
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [proxyBusy, setProxyBusy] = useState(false);
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
@@ -366,6 +371,23 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
   const overlayRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const playTimer = useRef<number | null>(null);
   const dragItemRef = useRef<{ id: string; kind: TimelineItem["kind"]; startX: number; startY: number; origStart: number; origEnd: number; mode: "move" | "resize-l" | "resize-r"; moved: boolean } | null>(null);
+  type GroupDragMember =
+    | { id: string; kind: "video"; isFx: true; overlayIndex: number; start: number; end: number }
+    | { id: string; kind: "video"; isFx: false; videoTrackIndex: number; videoSegmentIndex: number; start: number; end: number }
+    | { id: string; kind: "audio"; audioIndex: number; start: number; end: number }
+    | { id: string; kind: "subtitle"; subtitleIndex: number; start: number; end: number };
+  const groupDragRef = useRef<{
+    startX: number;
+    ids: string[];
+    members: GroupDragMember[];
+    baseBundle: EdlBundle;
+    basePreview: PreviewData | null;
+    primaryId: string;
+    primaryStart: number;
+    primaryEnd: number;
+    delta: number;
+    hasEdlMembers: boolean;
+  } | null>(null);
   const volDragRef = useRef<{ itemId: string; startY: number; origDb: number } | null>(null);
   const fadeDragRef = useRef<{ itemId: string; kind: 'in'|'out'; startX: number; orig: number; dur: number } | null>(null);
   const dragTrackRef = useRef<string | null>(null);
@@ -691,9 +713,65 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     return Math.max(duration, 30, maxEnd + 15);
   }, [duration, items]);
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedItem = items.find((it) => it.id === selectedItemId) ?? null;
   const selectedItemRef = useRef<any>(null);
   selectedItemRef.current = selectedItem;
+  const selectedItemsRef = useRef<TimelineItem[]>([]);
+  const selectedItemsNow = useMemo(() => items.filter((it) => selectedIdSet.has(it.id)), [items, selectedIdSet]);
+  selectedItemsRef.current = selectedItemsNow;
+  useEffect(() => {
+    if (selectedIds.length === 0 && !selectedItemId) return;
+    const valid = selectedIds.filter((id) => items.some((it) => it.id === id));
+    const primaryValid = selectedItemId != null && items.some((it) => it.id === selectedItemId);
+    if (valid.length !== selectedIds.length) {
+      setSelectedIds(valid);
+    }
+    if (!primaryValid) {
+      setSelectedItemIdState(valid[valid.length - 1] ?? null);
+    }
+  }, [items, selectedIds, selectedItemId]);
+  const orderedSelectableItems = useMemo(() => {
+    const trackOrder = new Map(tracks.map((t, i) => [t.id, i]));
+    return [...items].sort((a, b) => {
+      const ta = trackOrder.get(a.trackId) ?? 999;
+      const tb = trackOrder.get(b.trackId) ?? 999;
+      return ta - tb || a.start - b.start || a.id.localeCompare(b.id);
+    });
+  }, [items, tracks]);
+  const toggleSelectItem = (id: string) => {
+    if (selectedIds.includes(id)) {
+      const next = selectedIds.filter((x) => x !== id);
+      setSelectedIds(next);
+      if (selectedItemId === id) setSelectedItemIdState(next[next.length - 1] ?? null);
+    } else {
+      setSelectedIds([...selectedIds, id]);
+      setSelectedItemIdState(id);
+    }
+  };
+  const selectRangeToItem = (id: string) => {
+    const sorted = orderedSelectableItems;
+    const anchor = selectedItemId && sorted.some((it) => it.id === selectedItemId) ? selectedItemId : id;
+    const a = sorted.findIndex((it) => it.id === anchor);
+    const b = sorted.findIndex((it) => it.id === id);
+    if (a < 0 || b < 0) { setSelectedItemId(id); return; }
+    const [lo, hi] = a <= b ? [a, b] : [b, a];
+    setSelectedIds(sorted.slice(lo, hi + 1).map((it) => it.id));
+    setSelectedItemIdState(id);
+  };
+  const selectAllTimelineItems = () => {
+    if (items.length === 0) return;
+    setSelectedIds(items.map((it) => it.id));
+    if (!selectedItemId || !items.some((it) => it.id === selectedItemId)) {
+      setSelectedItemIdState(items[0].id);
+    }
+    setDropNotice(`Выбрано элементов: ${items.length}.`);
+  };
+  const clearItemSelection = () => {
+    setSelectedItemIdState(null);
+    setSelectedIds([]);
+    groupDragRef.current = null;
+  };
   const activeVideoTransform = useMemo(() => {
     const tracks = bundle?.edl?.video_tracks ?? [];
     // Prefer selected segment
@@ -1380,19 +1458,72 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     } catch (err) { setDropNotice(err instanceof Error ? err.message : "Не удалось обработать перетаскивание"); }
   };
 
+  const buildGroupDragMembers = (ids: string[]): GroupDragMember[] => {
+    const idSet = new Set(ids);
+    const out: GroupDragMember[] = [];
+    for (const it of orderedSelectableItems) {
+      if (!idSet.has(it.id)) continue;
+      if (it.kind === "video") {
+        if (String(it.id).startsWith("fx-")) {
+          const overlayIndex = Number((it.payload as any)?.overlayIndex ?? parseInt(String(it.id).replace("fx-", ""), 10));
+          if (Number.isFinite(overlayIndex)) out.push({ id: it.id, kind: "video", isFx: true, overlayIndex, start: it.start, end: it.end });
+        } else if (it.videoTrackIndex != null && it.videoSegmentIndex != null) {
+          out.push({ id: it.id, kind: "video", isFx: false, videoTrackIndex: it.videoTrackIndex, videoSegmentIndex: it.videoSegmentIndex, start: it.start, end: it.end });
+        }
+      } else if (it.kind === "audio" && String(it.id).startsWith("a-extra-")) {
+        const audioIndex = parseInt(String(it.id).replace("a-extra-", ""), 10);
+        if (Number.isFinite(audioIndex)) out.push({ id: it.id, kind: "audio", audioIndex, start: it.start, end: it.end });
+      } else if (it.kind === "subtitle" && it.subtitleIndex != null) {
+        out.push({ id: it.id, kind: "subtitle", subtitleIndex: it.subtitleIndex, start: it.start, end: it.end });
+      }
+    }
+    return out;
+  };
+
   const onItemPointerDown = (e: React.PointerEvent, item: TimelineItem, mode: "move" | "resize-l" | "resize-r") => {
     e.stopPropagation();
-    setSelectedItemId(item.id);
+    const multi = e.ctrlKey || e.metaKey;
+    const range = e.shiftKey;
+    if (mode === "move" && multi) { toggleSelectItem(item.id); setTab("Свойства"); return; }
+    if (mode === "move" && range) { selectRangeToItem(item.id); setTab("Свойства"); return; }
+    const alreadySelected = selectedIdSet.has(item.id);
+    if (mode !== "move" || !alreadySelected) {
+      setSelectedItemId(item.id);
+    } else if (selectedItemId !== item.id) {
+      setSelectedItemIdState(item.id);
+    }
     if (item.kind === "video" || (item.kind === "audio" && item.id.startsWith("a-extra-"))) dragSnapshotRef.current = bundleRef.current;
     dragItemRef.current = { id: item.id, kind: item.kind, startX: e.clientX, startY: e.clientY, origStart: item.start, origEnd: item.end, mode, moved: false };
+    if (mode === "move" && alreadySelected && selectedIds.length > 1 && bundleRef.current) {
+      const members = buildGroupDragMembers(selectedIds);
+      if (members.length > 1) {
+        groupDragRef.current = {
+          startX: e.clientX,
+          ids: selectedIds,
+          members,
+          baseBundle: bundleRef.current,
+          basePreview: previewRef.current,
+          primaryId: item.id,
+          primaryStart: item.start,
+          primaryEnd: item.end,
+          delta: 0,
+          hasEdlMembers: members.some((m) => m.kind !== "subtitle"),
+        };
+      } else {
+        groupDragRef.current = null;
+      }
+    } else {
+      groupDragRef.current = null;
+    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
-  const getSnapPoints = (excludeId?: string): number[] => {
+  const getSnapPoints = (excludeIds?: string | string[]): number[] => {
     if (!snapEnabled) return [];
+    const excluded = new Set(Array.isArray(excludeIds) ? excludeIds : excludeIds ? [excludeIds] : []);
     const pts: number[] = [0, playhead, duration];
     for (const it of items) {
-      if (it.id === excludeId) continue;
+      if (excluded.has(it.id)) continue;
       pts.push(it.start, it.end);
     }
     // light grid
@@ -1540,11 +1671,118 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     });
   };
 
+  const applyGroupDrag = (dxSec: number) => {
+    const g = groupDragRef.current;
+    if (!g) return;
+    const limit = Math.max(timelineDuration, duration, 30);
+    const minStart = Math.min(...g.members.map((m) => m.start));
+    const maxEnd = Math.max(...g.members.map((m) => m.end));
+    let lo = -minStart;
+    let hi = limit - maxEnd;
+    const baseEdl: any = g.baseBundle.edl;
+    const baseVts: any[] = baseEdl.video_tracks ?? [];
+    const selectedByTrack = new Map<number, Set<number>>();
+    for (const m of g.members) {
+      if (m.kind === "video" && !m.isFx) {
+        const set = selectedByTrack.get(m.videoTrackIndex) ?? new Set<number>();
+        set.add(m.videoSegmentIndex);
+        selectedByTrack.set(m.videoTrackIndex, set);
+      }
+    }
+    for (const [ti, selectedSet] of selectedByTrack.entries()) {
+      const segs: any[] = baseVts[ti]?.segments ?? [];
+      const membersOnTrack = g.members.filter((m): m is Extract<GroupDragMember, { kind: "video"; isFx: false }> => m.kind === "video" && !m.isFx && m.videoTrackIndex === ti);
+      for (const m of membersOnTrack) {
+        const others = segs
+          .map((s, i) => ({ s, i }))
+          .filter(({ i }) => !selectedSet.has(i));
+        const prevBound = others
+          .filter(({ s }) => Number(s.timeline_end ?? 0) <= m.start + 0.001)
+          .reduce((acc, { s }) => Math.max(acc, Number(s.timeline_end ?? 0)), 0);
+        const nextBound = others
+          .filter(({ s }) => Number(s.timeline_start ?? 0) >= m.end - 0.001)
+          .reduce((acc, { s }) => Math.min(acc, Number(s.timeline_start ?? 0)), limit);
+        lo = Math.max(lo, prevBound - m.start);
+        hi = Math.min(hi, nextBound - m.end);
+      }
+    }
+    const rawDelta = dxSec;
+    const snaps = getSnapPoints(g.ids);
+    const threshold = 10 / Math.max(10, zoom);
+    const snappedStart = snapValue(g.primaryStart + rawDelta, snaps, threshold);
+    const snappedEnd = snapValue(g.primaryEnd + rawDelta, snaps, threshold);
+    const candidates = [rawDelta];
+    if (Math.abs(snappedStart - (g.primaryStart + rawDelta)) > 1e-9) candidates.push(snappedStart - g.primaryStart);
+    if (Math.abs(snappedEnd - (g.primaryEnd + rawDelta)) > 1e-9) candidates.push(snappedEnd - g.primaryEnd);
+    let delta = candidates.reduce((best, c) => Math.abs(c - rawDelta) < Math.abs(best - rawDelta) ? c : best, rawDelta);
+    delta = lo <= hi ? clamp(delta, lo, hi) : 0;
+    g.delta = delta;
+
+    let nextBundle = g.baseBundle;
+    if (g.hasEdlMembers) {
+      const vts: any[] = [...baseVts];
+      const overlays: any[] = [...(baseEdl.overlays ?? [])];
+      const audioTracks: any[] = [...(baseEdl.audio_tracks ?? [])];
+      let vtsChanged = false;
+      let overlaysChanged = false;
+      let audioChanged = false;
+      for (const m of g.members) {
+        if (m.kind === "video" && m.isFx) {
+          const ov = overlays[m.overlayIndex];
+          if (!ov) continue;
+          overlays[m.overlayIndex] = { ...ov, start: Math.max(0, m.start + delta), end: Math.max(0, m.start + delta) + Math.max(0.1, m.end - m.start) };
+          overlaysChanged = true;
+        } else if (m.kind === "video" && !m.isFx) {
+          const vt = vts[m.videoTrackIndex];
+          const seg = vt?.segments?.[m.videoSegmentIndex];
+          if (!vt || !seg) continue;
+          const segs = [...vt.segments];
+          segs[m.videoSegmentIndex] = { ...seg, timeline_start: Math.max(0, m.start + delta), timeline_end: Math.max(0.1, m.end + delta) };
+          vts[m.videoTrackIndex] = { ...vt, segments: segs };
+          vtsChanged = true;
+        } else if (m.kind === "audio") {
+          const at = audioTracks[m.audioIndex];
+          if (!at) continue;
+          audioTracks[m.audioIndex] = { ...at, timeline_start: Math.max(0, m.start + delta), timeline_end: Math.max(0.1, m.end + delta) };
+          audioChanged = true;
+        }
+      }
+      const nextEdl = {
+        ...baseEdl,
+        video_tracks: vtsChanged ? vts : baseEdl.video_tracks,
+        overlays: overlaysChanged ? overlays : baseEdl.overlays,
+        audio_tracks: audioChanged ? audioTracks : baseEdl.audio_tracks,
+      };
+      nextBundle = { ...g.baseBundle, edl: nextEdl };
+    }
+
+    let nextPreview = g.basePreview;
+    const subtitleMembers = g.members.filter((m): m is Extract<GroupDragMember, { kind: "subtitle" }> => m.kind === "subtitle");
+    if (subtitleMembers.length > 0 && g.basePreview) {
+      const evs = [...(g.basePreview.subtitle_events ?? [])];
+      for (const m of subtitleMembers) {
+        const ev = evs[m.subtitleIndex];
+        if (!ev) continue;
+        evs[m.subtitleIndex] = { ...ev, start: Math.max(0, m.start + delta), end: Math.max(0.2, m.end + delta) };
+      }
+      nextPreview = { ...g.basePreview, subtitle_events: evs };
+    }
+    setBundle(nextBundle, { history: false });
+    if (nextPreview !== g.basePreview) {
+      previewRef.current = nextPreview;
+      setPreview(nextPreview);
+    }
+  };
+
   const onItemPointerMove = (e: React.PointerEvent) => {
     const drag = dragItemRef.current;
     if (!drag) return;
     if (Math.abs(e.clientX - drag.startX) > 2 || Math.abs(e.clientY - drag.startY) > 2) drag.moved = true;
     const dxSec = (e.clientX - drag.startX) / Math.max(10, zoom);
+    if (groupDragRef.current) {
+      applyGroupDrag(dxSec);
+      return;
+    }
     if (drag.kind === "subtitle") {
       setPreview((prev) => {
         if (!prev) return prev;
@@ -1579,6 +1817,64 @@ export function EditorWorkspace({ projectId, manifest, dataSource, onManifest, o
     if (!drag) return;
     dragItemRef.current = null;
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    const group = groupDragRef.current;
+    if (group) {
+      groupDragRef.current = null;
+      dragSnapshotRef.current = null;
+      if (!drag.moved) {
+        setSelectedItemId(drag.id);
+        return;
+      }
+      if (Math.abs(group.delta) < 1e-4) return;
+      const delta = group.delta;
+      if (group.hasEdlMembers && bundleRef.current?.edl) {
+        pushUndoSnapshot(group.baseBundle);
+        if (trackId) {
+          try {
+            await ds.saveEdl(trackId, expandEdlToFit(bundleRef.current.edl));
+          } catch (err) {
+            setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
+            return;
+          }
+        }
+      }
+      const subMembers = group.members.filter((m): m is Extract<GroupDragMember, { kind: "subtitle" }> => m.kind === "subtitle");
+      if (subMembers.length > 0 && trackId) {
+        try {
+          const bundleL = await getTrackLyrics(trackId);
+          const doc = bundleL.lyrics;
+          pendingLyricsRollbackRef.current = doc;
+          const deltaMs = Math.round(delta * 1000);
+          const selectedLines = new Set<number>();
+          for (const m of subMembers) {
+            let idx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - Math.round(m.start * 1000)) < 80 && Math.abs(l.end_ms - Math.round(m.end * 1000)) < 80);
+            if (idx < 0) idx = m.subtitleIndex;
+            if (idx >= 0 && idx < doc.lines.length) selectedLines.add(idx);
+          }
+          const nextLines = doc.lines.map((l: any, i: number) => {
+            if (!selectedLines.has(i)) return l;
+            return {
+              ...l,
+              start_ms: Math.max(0, l.start_ms + deltaMs),
+              end_ms: Math.max(200, l.end_ms + deltaMs),
+              words: (l.words || []).map((w: any) => ({
+                ...w,
+                start_ms: Math.max(0, w.start_ms + deltaMs),
+                end_ms: Math.max(0, w.end_ms + deltaMs),
+              })),
+            };
+          });
+          await saveTrackLyrics(trackId, { ...doc, lines: nextLines } as any);
+          setPendingTimelineNotice("Группа субтитров перемещена. Можно применить или откатить назад в окне lyrics.");
+        } catch (err) {
+          setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить тайминг субтитров");
+        }
+      }
+      setDropNotice(`Перемещено элементов: ${group.members.length}.`);
+      onChanged?.();
+      refresh();
+      return;
+    }
     if (!drag.moved) {
       if (drag.kind === "video" || drag.kind === "audio") dragSnapshotRef.current = null;
       return;
@@ -1999,74 +2295,114 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
   };
 
   const copySelectedItem = () => {
-    const it = selectedItemRef.current || selectedItem;
-    if (!it || !bundleRef.current?.edl) return;
-    const edl:any = bundleRef.current.edl;
-    if (it.kind === 'video' && !String(it.id).startsWith('fx-') && it.videoTrackIndex != null && it.videoSegmentIndex != null) {
-      const seg = edl.video_tracks?.[it.videoTrackIndex]?.segments?.[it.videoSegmentIndex];
-      if (seg) clipClipboardRef.current = { kind:'video', trackIndex: it.videoTrackIndex, item: JSON.parse(JSON.stringify(seg)) };
-    } else if (String(it.id).startsWith('fx-')) {
-      const idx = Number((it.payload as any)?.overlayIndex ?? parseInt(String(it.id).replace('fx-',''),10));
-      const ov = (edl.overlays ?? [])[idx];
-      if (ov) clipClipboardRef.current = { kind:'fx', item: JSON.parse(JSON.stringify(ov)) };
-    } else if (it.kind === 'audio' && String(it.id).startsWith('a-extra-')) {
-      const idx = Number(String(it.id).replace('a-extra-',''));
-      const at = (edl.audio_tracks ?? [])[idx];
-      if (at) clipClipboardRef.current = { kind:'audio', item: JSON.parse(JSON.stringify(at)) };
-    } else if (it.kind === 'subtitle' && it.subtitleIndex != null) {
-      const ev = (previewRef.current?.subtitle_events ?? [])[it.subtitleIndex];
-      if (ev) clipClipboardRef.current = { kind:'subtitle', item: JSON.parse(JSON.stringify(ev)) };
+    const targets = selectedItemsRef.current;
+    if (targets.length === 0 || !bundleRef.current?.edl) return;
+    const edl: any = bundleRef.current.edl;
+    const origin = Math.min(...targets.map((t) => t.start));
+    const payloads: Array<{ kind: "video" | "fx" | "audio" | "subtitle"; item: any; trackIndex?: number; offset: number }> = [];
+    for (const it of targets) {
+      const offset = it.start - origin;
+      if (it.kind === "video" && !String(it.id).startsWith("fx-") && it.videoTrackIndex != null && it.videoSegmentIndex != null) {
+        const seg = edl.video_tracks?.[it.videoTrackIndex]?.segments?.[it.videoSegmentIndex];
+        if (seg) payloads.push({ kind: "video", trackIndex: it.videoTrackIndex, item: JSON.parse(JSON.stringify(seg)), offset });
+      } else if (String(it.id).startsWith("fx-")) {
+        const idx = Number((it.payload as any)?.overlayIndex ?? parseInt(String(it.id).replace("fx-", ""), 10));
+        const ov = (edl.overlays ?? [])[idx];
+        if (ov) payloads.push({ kind: "fx", item: JSON.parse(JSON.stringify(ov)), offset });
+      } else if (it.kind === "audio" && String(it.id).startsWith("a-extra-")) {
+        const idx = Number(String(it.id).replace("a-extra-", ""));
+        const at = (edl.audio_tracks ?? [])[idx];
+        if (at) payloads.push({ kind: "audio", item: JSON.parse(JSON.stringify(at)), offset });
+      } else if (it.kind === "subtitle" && it.subtitleIndex != null) {
+        const ev = (previewRef.current?.subtitle_events ?? [])[it.subtitleIndex];
+        if (ev) payloads.push({ kind: "subtitle", item: JSON.parse(JSON.stringify(ev)), offset });
+      }
     }
-    if (clipClipboardRef.current) setDropNotice('Скопировано.');
+    if (payloads.length === 0) return;
+    clipClipboardRef.current = { items: payloads };
+    setDropNotice(payloads.length > 1 ? `Скопировано элементов: ${payloads.length}.` : "Скопировано.");
   };
 
   const pasteClipboardItem = async () => {
     const clip = clipClipboardRef.current;
     if (!clip || !bundleRef.current?.edl || !trackId) return;
-    const edl:any = bundleRef.current.edl;
+    const payloads: Array<{ kind: string; item: any; trackIndex?: number; offset?: number }> = Array.isArray(clip.items)
+      ? clip.items
+      : [{ kind: clip.kind, item: clip.item, trackIndex: clip.trackIndex, offset: 0 }];
+    if (payloads.length === 0) return;
+    const baseBundle = bundleRef.current as any;
+    const edl: any = baseBundle.edl;
     const ph = playheadRef.current;
-    if (clip.kind === 'video') {
-      const ti = Math.min(clip.trackIndex ?? 0, (edl.video_tracks?.length ?? 1) - 1);
-      const vt = edl.video_tracks?.[ti]; if (!vt) return;
-      const seg = { ...clip.item };
-      const dur = Math.max(0.1, Number(seg.timeline_end) - Number(seg.timeline_start));
-      seg.timeline_start = ph; seg.timeline_end = ph + dur;
-      const segs = [...vt.segments, seg].sort((a:any,b:any)=>a.timeline_start-b.timeline_start);
-      const vts = [...edl.video_tracks]; vts[ti] = { ...vt, segments: segs };
-      const next = { ...bundleRef.current, edl: { ...edl, video_tracks: vts } };
-      setBundle(next as any, { history: true }); bundleRef.current = next as any;
-      await ds.saveEdl(trackId, expandEdlToFit(next.edl)); onChanged?.(); refresh();
-    } else if (clip.kind === 'fx') {
-      const ov = { ...clip.item };
-      const dur = Math.max(0.1, Number(ov.end ?? 1) - Number(ov.start ?? 0));
-      ov.start = ph; ov.end = ph + dur;
-      const overlays = [ ...((edl.overlays ?? []) as any[]), ov ];
-      const next = { ...bundleRef.current, edl: { ...edl, overlays } };
-      setBundle(next as any, { history: true }); bundleRef.current = next as any;
-      await ds.saveEdl(trackId, expandEdlToFit(next.edl as any)); onChanged?.(); refresh();
-    } else if (clip.kind === 'audio') {
-      const at = { ...clip.item };
-      const dur = Math.max(0.1, Number(at.out) - Number(at.in));
-      at.timeline_start = ph; at.timeline_end = ph + dur;
-      const tracks = [ ...((edl.audio_tracks ?? []) as any[]), at ];
-      const next = { ...bundleRef.current, edl: { ...edl, audio_tracks: tracks } };
-      setBundle(next as any, { history: true }); bundleRef.current = next as any;
-      await ds.saveEdl(trackId, expandEdlToFit(next.edl as any)); onChanged?.(); refresh();
-    } else if (clip.kind === 'subtitle') {
-      const base = clip.item;
-      const dur = Math.max(0.2, Number(base.end) - Number(base.start));
-      const ev = { start: ph, end: ph + dur, text: String(base.text || '') };
-      setPreview((prev) => { const cur = prev ?? { edl: bundle?.edl as any, subtitle_events: [], proxy_urls: {}, audio_url: audioUrl }; return { ...cur, subtitle_events: [...(cur.subtitle_events ?? []), ev].sort((a,b)=>a.start-b.start) }; });
-      // save lyrics best-effort by adding a line at end
-      try {
-        const b = await getTrackLyrics(trackId); const doc = b.lyrics as any;
-        const last = doc.lines[doc.lines.length - 1]; const nextIndex = (last?.index ?? 0) + 1;
-        const line: any = { index: nextIndex, text: ev.text, raw_text: ev.text, start_ms: Math.round(ev.start*1000), end_ms: Math.round(ev.end*1000), words: [], confidence: null, flags: [] };
-        await saveTrackLyrics(trackId, { ...doc, lines: [...doc.lines, line] } as any);
-      } catch { /* ignore */ }
-      onChanged?.(); refresh();
+    const vts: any[] = [...(edl.video_tracks ?? [])];
+    const overlays: any[] = [...(edl.overlays ?? [])];
+    const audioTracks: any[] = [...(edl.audio_tracks ?? [])];
+    let edlChanged = false;
+    const newSubtitleEvents: Array<{ start: number; end: number; text: string }> = [];
+    for (const payload of payloads) {
+      const at = Math.max(0, ph + Number(payload.offset ?? 0));
+      if (payload.kind === "video") {
+        const ti = Math.min(payload.trackIndex ?? 0, Math.max(0, vts.length - 1));
+        const vt = vts[ti];
+        if (!vt) continue;
+        const seg = { ...payload.item };
+        const dur = Math.max(0.1, Number(seg.timeline_end) - Number(seg.timeline_start));
+        seg.timeline_start = at;
+        seg.timeline_end = at + dur;
+        vts[ti] = { ...vt, segments: [...(vt.segments ?? []), seg].sort((a: any, b: any) => a.timeline_start - b.timeline_start) };
+        edlChanged = true;
+      } else if (payload.kind === "fx") {
+        const ov = { ...payload.item };
+        const dur = Math.max(0.1, Number(ov.end ?? 1) - Number(ov.start ?? 0));
+        ov.start = at;
+        ov.end = at + dur;
+        overlays.push(ov);
+        edlChanged = true;
+      } else if (payload.kind === "audio") {
+        const atData = { ...payload.item };
+        const dur = Math.max(0.1, Number(atData.out) - Number(atData.in));
+        atData.timeline_start = at;
+        atData.timeline_end = at + dur;
+        audioTracks.push(atData);
+        edlChanged = true;
+      } else if (payload.kind === "subtitle") {
+        const base = payload.item;
+        const dur = Math.max(0.2, Number(base.end) - Number(base.start));
+        newSubtitleEvents.push({ start: at, end: at + dur, text: String(base.text || "") });
+      }
     }
-    setDropNotice('Вставлено.');
+    if (edlChanged) {
+      const nextEdl = { ...edl, video_tracks: vts, overlays, audio_tracks: audioTracks };
+      const next = { ...baseBundle, edl: nextEdl };
+      setBundle(next as any, { history: true });
+      bundleRef.current = next as any;
+      await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
+    }
+    if (newSubtitleEvents.length > 0) {
+      setPreview((prev) => {
+        const cur = prev ?? { edl: baseBundle.edl as any, subtitle_events: [], proxy_urls: {}, audio_url: audioUrl };
+        return { ...cur, subtitle_events: [...(cur.subtitle_events ?? []), ...newSubtitleEvents].sort((a, b) => a.start - b.start) };
+      });
+      try {
+        const b = await getTrackLyrics(trackId);
+        const doc = b.lyrics as any;
+        let nextIndex = (doc.lines[doc.lines.length - 1]?.index ?? 0) + 1;
+        const newLines = newSubtitleEvents.map((ev) => ({
+          index: nextIndex++,
+          text: ev.text,
+          raw_text: ev.text,
+          start_ms: Math.round(ev.start * 1000),
+          end_ms: Math.round(ev.end * 1000),
+          words: [],
+          confidence: null,
+          flags: [],
+        }));
+        const lines = [...doc.lines, ...newLines].sort((a: any, b: any) => a.start_ms - b.start_ms).map((l: any, i: number) => ({ ...l, index: i }));
+        await saveTrackLyrics(trackId, { ...doc, lines } as any);
+      } catch { /* keep preview events even if lyrics unavailable */ }
+    }
+    setDropNotice(payloads.length > 1 ? `Вставлено элементов: ${payloads.length}.` : "Вставлено.");
+    onChanged?.();
+    refresh();
   };
 
   const copyPasteRef = useRef({ copy: () => {}, paste: async () => {} });
@@ -2252,6 +2588,364 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
     setDropNotice("Этот элемент нельзя удалить (пока).");
   };
 
+  const duplicateSelectedItems = async () => {
+    const targets = selectedItemsRef.current;
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      if (selectedItemId !== targets[0].id) setSelectedItemId(targets[0].id);
+      await duplicateSelectedItem();
+      return;
+    }
+    const base = bundleRef.current;
+    if (!base?.edl || !trackId) return;
+    const edl: any = base.edl;
+    const groupStart = Math.min(...targets.map((t) => t.start));
+    const groupEnd = Math.max(...targets.map((t) => t.end));
+    const span = Math.max(0.1, groupEnd - groupStart);
+    const vts: any[] = (edl.video_tracks ?? []).map((vt: any) => ({ ...vt, segments: [...(vt.segments ?? [])] }));
+    const overlays: any[] = [...(edl.overlays ?? [])];
+    const audioTracks: any[] = [...(edl.audio_tracks ?? [])];
+    let edlChanged = false;
+
+    const videoTargets = targets.filter((t): t is TimelineItem & { videoTrackIndex: number; videoSegmentIndex: number } =>
+      t.kind === "video" && !String(t.id).startsWith("fx-") && t.videoTrackIndex != null && t.videoSegmentIndex != null
+    );
+    const videoByTrack = new Map<number, Array<{ target: TimelineItem; segIndex: number }>>();
+    for (const t of videoTargets) {
+      const list = videoByTrack.get(t.videoTrackIndex) ?? [];
+      list.push({ target: t, segIndex: t.videoSegmentIndex });
+      videoByTrack.set(t.videoTrackIndex, list);
+    }
+    for (const [ti, list] of videoByTrack.entries()) {
+      const vt = vts[ti];
+      if (!vt) continue;
+      const selectedIdx = new Set(list.map((x) => x.segIndex));
+      const shifted = (vt.segments ?? []).map((seg: any, idx: number) => {
+        if (selectedIdx.has(idx)) return seg;
+        if (Number(seg.timeline_start ?? 0) >= groupEnd - 0.001) {
+          return { ...seg, timeline_start: Number(seg.timeline_start) + span, timeline_end: Number(seg.timeline_end) + span };
+        }
+        return seg;
+      });
+      const copies = list.flatMap(({ target, segIndex }) => {
+        const seg = vt.segments?.[segIndex];
+        if (!seg) return [];
+        const copy = JSON.parse(JSON.stringify(seg));
+        const dur = Math.max(0.1, Number(seg.timeline_end) - Number(seg.timeline_start));
+        const newStart = groupEnd + (target.start - groupStart);
+        copy.timeline_start = newStart;
+        copy.timeline_end = newStart + dur;
+        return [copy];
+      });
+      vts[ti] = { ...vt, segments: [...shifted, ...copies].sort((a: any, b: any) => a.timeline_start - b.timeline_start) };
+      edlChanged = true;
+    }
+
+    const fxTargets = targets
+      .filter((t) => t.kind === "video" && String(t.id).startsWith("fx-"))
+      .map((t) => ({
+        target: t,
+        idx: Number((t.payload as any)?.overlayIndex ?? parseInt(String(t.id).replace("fx-", ""), 10)),
+      }))
+      .filter((x) => Number.isFinite(x.idx));
+    if (fxTargets.length > 0) {
+      const selectedIdx = new Set(fxTargets.map((x) => x.idx));
+      const shifted = overlays.map((ov, i) => {
+        if (selectedIdx.has(i)) return ov;
+        if (Number(ov.start ?? 0) >= groupEnd - 0.001) {
+          return { ...ov, start: Number(ov.start ?? 0) + span, end: Number(ov.end ?? 0) + span };
+        }
+        return ov;
+      });
+      const copies = fxTargets.flatMap(({ target, idx }) => {
+        const ov = overlays[idx];
+        if (!ov) return [];
+        const copy = JSON.parse(JSON.stringify(ov));
+        const dur = Math.max(0.1, Number(ov.end ?? 1) - Number(ov.start ?? 0));
+        const newStart = groupEnd + (target.start - groupStart);
+        copy.start = newStart;
+        copy.end = newStart + dur;
+        return [copy];
+      });
+      overlays.splice(0, overlays.length, ...shifted, ...copies);
+      edlChanged = true;
+    }
+
+    const audioTargets = targets
+      .filter((t) => t.kind === "audio" && String(t.id).startsWith("a-extra-"))
+      .map((t) => ({ target: t, idx: Number(String(t.id).replace("a-extra-", "")) }))
+      .filter((x) => Number.isFinite(x.idx));
+    if (audioTargets.length > 0) {
+      const selectedIdx = new Set(audioTargets.map((x) => x.idx));
+      const shifted = audioTracks.map((at, i) => {
+        if (selectedIdx.has(i)) return at;
+        if (Number(at.timeline_start ?? 0) >= groupEnd - 0.001) {
+          return {
+            ...at,
+            timeline_start: Number(at.timeline_start ?? 0) + span,
+            timeline_end: at.timeline_end == null ? null : Number(at.timeline_end) + span,
+          };
+        }
+        return at;
+      });
+      const copies = audioTargets.flatMap(({ target, idx }) => {
+        const at = audioTracks[idx];
+        if (!at) return [];
+        const copy = JSON.parse(JSON.stringify(at));
+        const dur = Math.max(0.1, Number(at.out ?? 0) - Number(at.in ?? 0));
+        const newStart = groupEnd + (target.start - groupStart);
+        copy.timeline_start = newStart;
+        copy.timeline_end = newStart + dur;
+        return [copy];
+      });
+      audioTracks.splice(0, audioTracks.length, ...shifted, ...copies);
+      edlChanged = true;
+    }
+
+    if (edlChanged) {
+      const nextEdl = { ...edl, video_tracks: vts, overlays, audio_tracks: audioTracks };
+      const next = { ...base, edl: nextEdl };
+      setBundle(next as any);
+      bundleRef.current = next as any;
+      try {
+        await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
+        return;
+      }
+    }
+
+    const subtitleTargets = targets.filter((t) => t.kind === "subtitle" && t.subtitleIndex != null);
+    if (subtitleTargets.length > 0) {
+      try {
+        const bundleL = await getTrackLyrics(trackId);
+        const doc = bundleL.lyrics;
+        const baseEvents = previewRef.current?.subtitle_events ?? [];
+        const selectedLineIndices = new Set<number>();
+        const copies: any[] = [];
+        for (const target of subtitleTargets) {
+          const ev = baseEvents[target.subtitleIndex ?? -1];
+          if (!ev) continue;
+          let lineIdx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - Math.round(ev.start * 1000)) < 80 && Math.abs(l.end_ms - Math.round(ev.end * 1000)) < 80);
+          if (lineIdx < 0) lineIdx = target.subtitleIndex ?? -1;
+          if (lineIdx < 0 || lineIdx >= doc.lines.length) continue;
+          selectedLineIndices.add(lineIdx);
+          const line = doc.lines[lineIdx];
+          const durMs = Math.max(200, Number(ev.end) * 1000 - Number(ev.start) * 1000);
+          const newStartMs = Math.round((groupEnd + (target.start - groupStart)) * 1000);
+          copies.push({ ...line, start_ms: newStartMs, end_ms: newStartMs + durMs, words: [] as any[] });
+        }
+        const spanMs = Math.round(span * 1000);
+        const shiftedLines = doc.lines.map((l: any, i: number) => {
+          if (selectedLineIndices.has(i)) return l;
+          if (l.start_ms >= Math.round(groupEnd * 1000) - 1) {
+            return {
+              ...l,
+              start_ms: l.start_ms + spanMs,
+              end_ms: l.end_ms + spanMs,
+              words: (l.words || []).map((w: any) => ({ ...w, start_ms: w.start_ms + spanMs, end_ms: w.end_ms + spanMs })),
+            };
+          }
+          return l;
+        });
+        const nextLines = [...shiftedLines, ...copies]
+          .sort((a: any, b: any) => a.start_ms - b.start_ms)
+          .map((l: any, i: number) => ({ ...l, index: i }));
+        await saveTrackLyrics(trackId, { ...doc, lines: nextLines } as any);
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось дублировать субтитры");
+        return;
+      }
+    }
+    setDropNotice(`Дублировано элементов: ${targets.length} (хвост сдвинут).`);
+    onChanged?.();
+    refresh();
+  };
+
+  const deleteSelectedItems = async () => {
+    const targets = selectedItemsRef.current;
+    if (targets.length === 0) return;
+    if (targets.length === 1) {
+      if (selectedItemId !== targets[0].id) setSelectedItemId(targets[0].id);
+      await deleteSelectedItem();
+      return;
+    }
+    const base = bundleRef.current;
+    if (!base?.edl) return;
+    const edl: any = base.edl;
+    const vts: any[] = (edl.video_tracks ?? []).map((vt: any) => ({ ...vt, segments: [...(vt.segments ?? [])] }));
+    const overlays: any[] = [...(edl.overlays ?? [])];
+    const audioTracks: any[] = [...(edl.audio_tracks ?? [])];
+    let edlChanged = false;
+
+    const videoByTrack = new Map<number, Map<number, number>>();
+    for (const t of targets) {
+      if (t.kind !== "video" || String(t.id).startsWith("fx-") || t.videoTrackIndex == null || t.videoSegmentIndex == null) continue;
+      const seg = (edl.video_tracks ?? [])[t.videoTrackIndex]?.segments?.[t.videoSegmentIndex];
+      const dur = seg ? Math.max(0, Number(seg.timeline_end) - Number(seg.timeline_start)) : Math.max(0, t.end - t.start);
+      const byIndex = videoByTrack.get(t.videoTrackIndex) ?? new Map<number, number>();
+      byIndex.set(t.videoSegmentIndex, dur);
+      videoByTrack.set(t.videoTrackIndex, byIndex);
+    }
+    for (const [ti, removedMap] of videoByTrack.entries()) {
+      const vt = vts[ti];
+      if (!vt) continue;
+      const removed = [...removedMap.entries()].sort((a, b) => a[0] - b[0]);
+      const segs: any[] = [];
+      (edl.video_tracks[ti]?.segments ?? []).forEach((seg: any, i: number) => {
+        if (removedMap.has(i)) return;
+        const shift = removed.reduce((acc, [idx, dur]) => idx < i ? acc + dur : acc, 0);
+        if (shift > 0) {
+          const start = Math.max(0, Number(seg.timeline_start) - shift);
+          segs.push({ ...seg, timeline_start: start, timeline_end: Math.max(start + 0.1, Number(seg.timeline_end) - shift) });
+        } else {
+          segs.push(seg);
+        }
+      });
+      vts[ti] = { ...vt, segments: segs };
+      edlChanged = true;
+    }
+
+    const removedOverlayIdx = new Map<number, number>();
+    for (const t of targets) {
+      if (t.kind !== "video" || !String(t.id).startsWith("fx-")) continue;
+      const idx = Number((t.payload as any)?.overlayIndex ?? parseInt(String(t.id).replace("fx-", ""), 10));
+      const ov = overlays[idx];
+      const dur = ov ? Math.max(0, Number(ov.end ?? 0) - Number(ov.start ?? 0)) : Math.max(0, t.end - t.start);
+      if (Number.isFinite(idx)) removedOverlayIdx.set(idx, dur);
+    }
+    if (removedOverlayIdx.size > 0) {
+      const removed = [...removedOverlayIdx.entries()].sort((a, b) => a[0] - b[0]);
+      const nextOverlays: any[] = [];
+      overlays.forEach((ov, i) => {
+        if (removedOverlayIdx.has(i)) return;
+        const shift = removed.reduce((acc, [idx, dur]) => idx < i ? acc + dur : acc, 0);
+        if (shift > 0) {
+          const start = Math.max(0, Number(ov.start ?? 0) - shift);
+          nextOverlays.push({ ...ov, start, end: Math.max(start + 0.1, Number(ov.end ?? 0) - shift) });
+        } else {
+          nextOverlays.push(ov);
+        }
+      });
+      overlays.splice(0, overlays.length, ...nextOverlays);
+      edlChanged = true;
+    }
+
+    const removedAudioIdx = new Map<number, number>();
+    for (const t of targets) {
+      if (t.kind !== "audio" || !String(t.id).startsWith("a-extra-")) continue;
+      const idx = Number(String(t.id).replace("a-extra-", ""));
+      const at = audioTracks[idx];
+      const dur = at
+        ? Math.max(0, Number(at.timeline_end ?? (Number(at.timeline_start ?? 0) + (Number(at.out) - Number(at.in)))) - Number(at.timeline_start ?? 0))
+        : Math.max(0, t.end - t.start);
+      if (Number.isFinite(idx)) removedAudioIdx.set(idx, dur);
+    }
+    if (removedAudioIdx.size > 0) {
+      const removed = [...removedAudioIdx.entries()].sort((a, b) => a[0] - b[0]);
+      const nextAudio: any[] = [];
+      audioTracks.forEach((at, i) => {
+        if (removedAudioIdx.has(i)) return;
+        const shift = removed.reduce((acc, [idx, dur]) => idx < i ? acc + dur : acc, 0);
+        if (shift > 0) {
+          const start = Math.max(0, Number(at.timeline_start ?? 0) - shift);
+          nextAudio.push({
+            ...at,
+            timeline_start: start,
+            timeline_end: at.timeline_end == null ? null : Math.max(start + 0.1, Number(at.timeline_end) - shift),
+          });
+        } else {
+          nextAudio.push(at);
+        }
+      });
+      audioTracks.splice(0, audioTracks.length, ...nextAudio);
+      edlChanged = true;
+    }
+
+    const removedSubtitleIndices = Array.from(new Set(
+      targets
+        .filter((t) => t.kind === "subtitle" && t.subtitleIndex != null)
+        .map((t) => t.subtitleIndex as number)
+    )).sort((a, b) => a - b);
+    const baseSubtitleEvents = previewRef.current?.subtitle_events ?? [];
+    if (removedSubtitleIndices.length > 0) {
+      const removeSet = new Set(removedSubtitleIndices);
+      setPreview((prev) => {
+        if (!prev) return prev;
+        const prevEvents = prev.subtitle_events ?? [];
+        const removedDur = new Map<number, number>();
+        for (const idx of removedSubtitleIndices) {
+          const ev = prevEvents[idx];
+          if (ev) removedDur.set(idx, Math.max(0, ev.end - ev.start));
+        }
+        const shifted = prevEvents.flatMap((ev, i) => {
+          if (removeSet.has(i)) return [];
+          const shift = removedSubtitleIndices.reduce((acc, idx) => idx < i ? acc + (removedDur.get(idx) ?? 0) : acc, 0);
+          if (shift <= 0) return [ev];
+          return [{ ...ev, start: Math.max(0, ev.start - shift), end: Math.max(0.2, ev.end - shift) }];
+        });
+        return { ...prev, subtitle_events: shifted };
+      });
+    }
+
+    if (edlChanged) {
+      const nextEdl = { ...edl, video_tracks: vts, overlays, audio_tracks: audioTracks };
+      const next = { ...base, edl: nextEdl };
+      setBundle(next as any);
+      bundleRef.current = next as any;
+      if (trackId) {
+        try {
+          await ds.saveEdl(trackId, expandEdlToFit(nextEdl));
+        } catch (err) {
+          setDropNotice(err instanceof Error ? err.message : "Не удалось сохранить EDL");
+          return;
+        }
+      }
+    }
+
+    if (removedSubtitleIndices.length > 0 && trackId) {
+      try {
+        const bundleL = await getTrackLyrics(trackId);
+        const doc = bundleL.lyrics;
+        const removedLineMap = new Map<number, number>();
+        for (const eventIdx of removedSubtitleIndices) {
+          const ev = baseSubtitleEvents[eventIdx];
+          if (!ev) continue;
+          let lineIdx = doc.lines.findIndex((l: any) => Math.abs(l.start_ms - Math.round(ev.start * 1000)) < 300 && Math.abs(l.end_ms - Math.round(ev.end * 1000)) < 300);
+          if (lineIdx < 0) lineIdx = eventIdx;
+          if (lineIdx >= 0 && lineIdx < doc.lines.length) {
+            removedLineMap.set(lineIdx, Math.max(0, Math.round((ev.end - ev.start) * 1000)));
+          }
+        }
+        const removedLines = [...removedLineMap.entries()].sort((a, b) => a[0] - b[0]);
+        const nextLines = doc.lines.flatMap((l: any, i: number) => {
+          if (removedLineMap.has(i)) return [];
+          const shift = removedLines.reduce((acc, [idx, dur]) => idx < i ? acc + dur : acc, 0);
+          if (shift <= 0) return [l];
+          return [{
+            ...l,
+            start_ms: Math.max(0, l.start_ms - shift),
+            end_ms: Math.max(200, l.end_ms - shift),
+            words: (l.words || []).map((w: any) => ({
+              ...w,
+              start_ms: Math.max(0, w.start_ms - shift),
+              end_ms: Math.max(0, w.end_ms - shift),
+            })),
+          }];
+        }).map((l: any, i: number) => ({ ...l, index: i }));
+        await saveTrackLyrics(trackId, { ...doc, lines: nextLines } as any);
+      } catch (err) {
+        setDropNotice(err instanceof Error ? err.message : "Не удалось удалить субтитры");
+        return;
+      }
+    }
+
+    clearItemSelection();
+    setDropNotice(`Удалено элементов: ${targets.length} (ripple).`);
+    onChanged?.();
+    refresh();
+  };
+
   const insertSubtitleAtPlayhead = async () => {
     if (!trackId) { setDropNotice("Сначала выберите трек."); return; }
     const limit = Math.max(timelineDuration, duration, 30);
@@ -2315,6 +3009,11 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       const key = e.key.toLowerCase();
+      if (e.key === "Escape") {
+        clearItemSelection();
+        setCtxMenu(null);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (key === "z") {
           e.preventDefault();
@@ -2326,10 +3025,15 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           redo();
           return;
         }
+        if (key === "a") {
+          e.preventDefault();
+          selectAllTimelineItems();
+          return;
+        }
       }
-      if ((e.ctrlKey || e.metaKey) && key === "d" && selectedItem) {
+      if ((e.ctrlKey || e.metaKey) && key === "d" && selectedItemsRef.current.length > 0) {
         e.preventDefault();
-        void duplicateSelectedItem();
+        void duplicateSelectedItems();
         return;
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && key === "s" && selectedItem) {
@@ -2337,14 +3041,14 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
         void splitSelectedItem();
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedItem) {
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedItemsRef.current.length > 0) {
         e.preventDefault();
-        void deleteSelectedItem();
+        void deleteSelectedItems();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedItem, bundle, trackId, undo, redo, deleteSelectedItem, duplicateSelectedItem, splitSelectedItem]);
+  }, [selectedItem, bundle, trackId, undo, redo, deleteSelectedItem, duplicateSelectedItem, splitSelectedItem, duplicateSelectedItems, deleteSelectedItems, selectAllTimelineItems]);
 
   const activeSubtitle = events.find((ev) => playhead >= ev.start && playhead < ev.end) ?? null;
   const activeSubtitleIndex = activeSubtitle ? events.indexOf(activeSubtitle) : -1;
@@ -2779,9 +3483,19 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
               onContextMenu={(e)=>e.preventDefault()}
             >
               {[
-                {label:'Split (Playhead)', action: () => { setSelectedItemId(ctxMenu.itemId); void splitSelectedAtPlayhead(); }},
-                {label:'Duplicate', action: () => { setSelectedItemId(ctxMenu.itemId); void duplicateSelectedItem(); }},
-                {label:'Delete', action: () => { setSelectedItemId(ctxMenu.itemId); void deleteSelectedItem(); }},
+                ...(selectedItemsNow.length > 1
+                  ? [
+                      {label:`Duplicate selected (${selectedItemsNow.length})`, action: () => { void duplicateSelectedItems(); }},
+                      {label:`Delete selected (${selectedItemsNow.length})`, action: () => { void deleteSelectedItems(); }},
+                      {label:`Copy selected (${selectedItemsNow.length})`, action: () => { copySelectedItem(); }},
+                    ]
+                  : [
+                      {label:'Split (Playhead)', action: () => { void splitSelectedAtPlayhead(); }},
+                      {label:'Duplicate', action: () => { void duplicateSelectedItems(); }},
+                      {label:'Delete', action: () => { void deleteSelectedItems(); }},
+                    ]),
+                {label:'Select all (Ctrl+A)', action: selectAllTimelineItems},
+                ...(selectedItemsNow.length > 0 ? [{label:'Clear selection (Esc)', action: clearItemSelection}] : []),
                 {label: rippleDrag ? 'Ripple: ON' : 'Ripple: OFF', action: () => { setRippleDrag((v)=>!v); }},
               ].map((it) => (
                 <button key={it.label} type="button" style={{display:'block', width:'100%', textAlign:'left', background:'transparent', color:'#fff', border:'none', padding:'8px 10px', cursor:'pointer'}}
@@ -3492,6 +4206,14 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
           <div className="editor-timeline-head-left">
             <span className="editor-timeline-tab">Таймлайн</span>
             <span className="editor-stage-meta">{segments.length} видео · {events.length} субтитров · {fmtTime(duration)}</span>
+            {selectedIds.length > 1 && (
+              <span className="editor-selection-bar">
+                <span className="editor-selection-count">Выбрано: {selectedIds.length}</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItems()}>Дублировать</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItems()}>Удалить</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearItemSelection}>Снять</button>
+              </span>
+            )}
           </div>
           <div className="editor-timeline-head-right">
             <div className="editor-history-btns" role="group" aria-label="История изменений">
@@ -3510,8 +4232,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void insertSubtitleAtPlayhead()}>+ Субтитр</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedAtPlayhead()} disabled={!selectedItem || selectedItem.kind !== "video"}>Разрезать</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void splitSelectedItem()} disabled={!selectedItem} title="Разрезать по playhead (S)">Разрезать</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItem()} disabled={!selectedItem} title="Дублировать (Ctrl+D)">Дублировать</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItem()} disabled={!selectedItem}>Удалить</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void duplicateSelectedItems()} disabled={!selectedItem && selectedIds.length === 0} title="Дублировать (Ctrl+D)">Дублировать</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void deleteSelectedItems()} disabled={!selectedItem && selectedIds.length === 0}>Удалить</button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void addTrack()}>+ Дорожка</button>
           </div>
         </div>
@@ -3601,7 +4323,8 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                     {trackItems.map((it) => {
                       const left = it.start * zoom;
                       const w = Math.max(8, (it.end - it.start) * zoom);
-                      const selected = selectedItemId === it.id;
+                      const selected = selectedIdSet.has(it.id);
+                      const primarySelected = selectedItemId === it.id;
                       const vti = it.videoTrackIndex ?? 0;
                       const vsi = it.videoSegmentIndex ?? -1;
                       const seg = (it.kind === "video" && vsi >= 0) ? (videoTracks[vti]?.segments?.[vsi]) : undefined;
@@ -3609,7 +4332,7 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                       return (
                         <div
                           key={it.id}
-                          className={`editor-clip editor-clip-${it.kind}${it.kind === "video" && vti > 0 ? " editor-clip-overlay" : ""}${selected ? " is-selected" : ""}`}
+                          className={`editor-clip editor-clip-${it.kind}${it.kind === "video" && vti > 0 ? " editor-clip-overlay" : ""}${selected ? " is-selected" : ""}${primarySelected ? " is-primary-selected" : ""}`}
                           style={{ left, width: w }}
                           title={it.label}
                           onPointerDown={(e) => {
@@ -3618,8 +4341,14 @@ if (drag.kind === "video" && trackId && bundleRef.current?.edl) {
                           }}
                           onPointerMove={onItemPointerMove}
                           onPointerUp={(e) => void onItemPointerUp(e)}
-                          onClick={(e) => { e.stopPropagation(); setSelectedItemId(it.id); setTab("Свойства"); }}
-                          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setSelectedItemId(it.id); setCtxMenu({ x: e.clientX, y: e.clientY, itemId: it.id }); }}
+                          onClick={(e) => { e.stopPropagation(); setTab("Свойства"); }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (selectedIdSet.has(it.id)) setSelectedItemIdState(it.id);
+                            else setSelectedItemId(it.id);
+                            setCtxMenu({ x: e.clientX, y: e.clientY, itemId: it.id });
+                          }}
                         >
                           {!(it.kind === "audio" && it.id === "a-main") && (
                             <span className="editor-clip-handle editor-clip-handle-l" title={it.kind === "audio" && it.id.startsWith("a-extra-") ? "Потяните, чтобы обрезать начало (in)" : undefined} onPointerDown={(e) => { e.stopPropagation(); onItemPointerDown(e, it, "resize-l"); }} onPointerMove={onItemPointerMove} onPointerUp={(e) => void onItemPointerUp(e)} />
